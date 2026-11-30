@@ -7,6 +7,7 @@ struct DrivenCameraGuidanceView<Actions: View>: View {
     let guidance: TerminalGuidance
     var passageBlocked = false
     var pedestrians: [DriverPedestrian] = []
+    var isPreview = false
     let end: () -> Void
     @ViewBuilder let actions: Actions
 
@@ -27,6 +28,14 @@ struct DrivenCameraGuidanceView<Actions: View>: View {
             }
             .frame(height: guidance.checkpoint == nil ? 320 : 248)
             .clipShape(RoundedRectangle(cornerRadius: 22))
+            .overlay(alignment: .topLeading) {
+                if isPreview {
+                    Text("Route preview").outfitText(14, .semibold, AB.ticket)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(AB.ice, in: Capsule()).padding(12)
+                        .accessibilityIdentifier("routePreviewBadge")
+                }
+            }
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {

@@ -1,0 +1,32 @@
+{
+  "recorded": "2026-11-19",
+  "published": "2026-11-30",
+  "scope": "Actual simulator recordings and extracted frames; not physical airport tracking or participant-study results.",
+  "files": [
+    {
+      "path": "haneda-walk/continuous-map-camera-108a.mp4",
+      "bytes": 16015722,
+      "sha256": "6f1db0e676c4938f641ad010acc8bb1b41f2f58d31b759c800b79a57d65df030"
+    },
+    {
+      "path": "route-preview/play-pause-restart-exit.mp4",
+      "bytes": 24279946,
+      "sha256": "4f91dff8c8751dc92b7e7ea313088eaa668e9caf066d3bd401c015aa28078d57"
+    },
+    {
+      "path": "route-preview/before.png",
+      "bytes": 626082,
+      "sha256": "8ab1e87cc87f2dd026f76cd11e8898b52da5bc7dc0c72c137e265e68fe583658"
+    },
+    {
+      "path": "route-preview/paused.png",
+      "bytes": 846260,
+      "sha256": "91c1d686ad324680a13889c1bc42c03b076f41ed405357862a5d49c875a34835"
+    },
+    {
+      "path": "route-preview/returned-to-map.png",
+      "bytes": 835186,
+      "sha256": "b4c9decb037901f88ff85ff27ba6fed87bf15877cae14b42eb5daf80e4e8d951"
+    }
+  ]
+}

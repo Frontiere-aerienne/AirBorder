@@ -93,6 +93,8 @@ if (( $# == 0 )); then
   set -- -only-testing:AirportXRCompanionTests
   for test_name in \
     testHanedaWalkLauncherOpensTheDriverRoute \
+    testRoutePreviewPlaysPausesRestartsAndExitsWithoutAdvancingJourney \
+    testRoutePreviewReturnsToLatestRealPositionAndClosesOnGateChange \
     testTerminalReplayHoldsAtTheLastConfirmedFloorThenContinuesOnConfirmedFourFloor \
     testPedestriansCrossWithoutChangingTheLeftTurnOrTravelerPosition \
     testHanedaLoungeQueueFollowsTheSelectedStop \
@@ -115,6 +117,7 @@ if (( $# == 0 )); then
     testAirportUpdatesDistinguishOldReportsFromConnectionLossAndRecovery \
     testDriverCafeOfferRechecksTheWaitBeforeAddingAStop \
     testCafeWaitExpiryPreservesThePlanAndFreshReportRestoresTiming \
+    testFinishedAndSkippedCafeStayResolvedAfterRelaunchAndAddingAnotherStop \
     testDriverRanksLoungesAfterAGateUpdateAndCanBrowseChangi \
     testDriverOnwardFlightReviewRetainsTheBookedTripDuringAnOutage \
     testOnboardingRunsOnceThenOpensFlight \

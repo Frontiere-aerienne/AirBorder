@@ -12,6 +12,29 @@ spec.loader.exec_module(walk)
 
 
 class LauncherTests(unittest.TestCase):
+    def test_opens_device_hub_on_xcode_27(self):
+        with tempfile.TemporaryDirectory() as directory:
+            developer = Path(directory) / "Contents/Developer"
+            hub = developer.parent / "Applications/DeviceHub.app"
+            hub.mkdir(parents=True)
+            command, name = walk.device_window_command(developer, "device-id")
+            self.assertEqual(name, "Device Hub")
+            self.assertEqual(command, ["open", "-a", str(hub)])
+
+    def test_opens_legacy_simulator_when_device_hub_is_absent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            developer = Path(directory) / "Contents/Developer"
+            simulator = developer / "Applications/Simulator.app"
+            simulator.mkdir(parents=True)
+            command, name = walk.device_window_command(developer, "device-id")
+            self.assertEqual(name, "Simulator")
+            self.assertEqual(command[-2:], ["-CurrentDeviceUDID", "device-id"])
+
+    def test_reports_an_incomplete_installation_instead_of_false_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(RuntimeError, "neither Device Hub nor Simulator"):
+                walk.device_window_command(Path(directory) / "Contents/Developer", "device-id")
+
     def test_ignores_newer_runtime_that_cannot_run_iphone_13(self):
         supported = {"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-13"}
         runtimes = {"runtimes": [

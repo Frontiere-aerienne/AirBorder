@@ -90,6 +90,95 @@ final class AirBorderUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
     }
 
+    func testRoutePreviewPlaysPausesRestartsAndExitsWithoutAdvancingJourney() throws {
+        guard let port = ProcessInfo.processInfo.environment["ADAPTIVE_WALK_PORT"] else {
+            throw XCTSkip("Run with the Haneda position driver")
+        }
+        try replayControl("pause", port: port)
+        try replayControl("reset", port: port)
+        relaunch(["-gateUpdate", "off", "--uitesting", "--qa-open-route", "--qa-verify-route-pose",
+                  "--qa-indoor-feed", "http://127.0.0.1:\(port)/reading", "--qa-official-walk", "adaptive"])
+        waitForOfficialWalkPosition("0% of route")
+        let instruction = app.staticTexts["routeInstruction"]
+        let actualPose = try XCTUnwrap(instruction.value as? String)
+        app.buttons["mode-camera"].tap()
+        let start = app.buttons["routePreviewStart"]
+        XCTAssertTrue(start.waitForExistence(timeout: 3))
+        let recording = ProcessInfo.processInfo.environment["RECORD_ROUTE_PREVIEW"] == "1"
+        if recording { print("PREVIEW_RECORD_BEGIN \(Date().timeIntervalSince1970)"); Thread.sleep(forTimeInterval: 2) }
+        snapshot("route-preview-before-play")
+        start.tap()
+        XCTAssertTrue(app.staticTexts["routePreviewBadge"].waitForExistence(timeout: 3))
+        let moving = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (instruction.value as? String) != actualPose
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [moving], timeout: 4), .completed)
+        if recording { Thread.sleep(forTimeInterval: 4) }
+        app.buttons["routePreviewPlayPause"].tap()
+        XCTAssertTrue(app.buttons["routePreviewPlayPause"].label.contains("Play"))
+        let paused = try XCTUnwrap(instruction.value as? String)
+        Thread.sleep(forTimeInterval: recording ? 2 : 0.4)
+        XCTAssertEqual(instruction.value as? String, paused)
+        XCTAssertFalse(app.buttons["endRoute"].exists)
+        XCTAssertFalse(app.buttons["finishCafeStop"].exists)
+        snapshot("route-preview-paused")
+
+        app.buttons["routePreviewPlayPause"].tap()
+        let resumed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (instruction.value as? String) != paused
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [resumed], timeout: 3), .completed)
+        if recording { Thread.sleep(forTimeInterval: 2) }
+        app.buttons["routePreviewRestart"].tap()
+        XCTAssertTrue(app.buttons["routePreviewPlayPause"].label.contains("Pause"))
+        if recording { Thread.sleep(forTimeInterval: 2) }
+        app.buttons["routePreviewExit"].tap()
+        XCTAssertTrue(app.staticTexts["routePreviewBadge"].waitForNonExistence(timeout: 2))
+        XCTAssertEqual(instruction.value as? String, actualPose)
+        app.buttons["mode-map"].tap()
+        waitForOfficialWalkPosition("0% of route")
+        XCTAssertEqual(instruction.value as? String, actualPose)
+        snapshot("route-preview-exit-actual-map")
+        if recording { Thread.sleep(forTimeInterval: 2); print("PREVIEW_RECORD_END \(Date().timeIntervalSince1970)") }
+    }
+
+    func testRoutePreviewReturnsToLatestRealPositionAndClosesOnGateChange() throws {
+        guard let port = ProcessInfo.processInfo.environment["ADAPTIVE_WALK_PORT"],
+              let airportPort = ProcessInfo.processInfo.environment["AIRPORT_PROVIDER_PORT"] else {
+            throw XCTSkip("Run with the Haneda and airport drivers")
+        }
+        try replayControl("pause", port: port)
+        try replayControl("reset", port: port)
+        try replayControl("current-gate", port: airportPort)
+        try replayControl("gate/105", port: airportPort)
+        relaunch(["-gateUpdate", "off", "--uitesting", "--qa-open-route", "--qa-verify-route-pose",
+                  "--qa-indoor-feed", "http://127.0.0.1:\(port)/reading", "--qa-official-walk", "adaptive",
+                  "--qa-airport-provider", "http://127.0.0.1:\(airportPort)/v1/assignment"])
+        waitForOfficialWalkPosition("0% of route")
+        app.buttons["mode-camera"].tap()
+        let instruction = app.staticTexts["routeInstruction"]
+        let first = try XCTUnwrap(instruction.value as? String)
+        app.buttons["routePreviewStart"].tap()
+        // The actual driver may keep reporting while a separate preview plays.
+        try replayControl("next", port: port)
+        try replayControl("next", port: port)
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertTrue(app.staticTexts["routePreviewBadge"].exists)
+        app.buttons["routePreviewExit"].tap()
+        let actual = try XCTUnwrap(instruction.value as? String)
+        XCTAssertNotEqual(actual, first)
+        app.buttons["mode-map"].tap()
+        XCTAssertEqual(instruction.value as? String, actual)
+        app.buttons["mode-camera"].tap()
+        app.buttons["routePreviewStart"].tap()
+        try replayControl("gate/108A", port: airportPort)
+        XCTAssertTrue(app.buttons["alertRoute"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["routePreviewExit"].waitForNonExistence(timeout: 2))
+        app.buttons["alertRoute"].tap()
+        XCTAssertTrue(app.staticTexts["Route to Gate 108A"].waitForExistence(timeout: 3))
+        XCTAssertEqual(instruction.value as? String, actual)
+    }
+
     func testFourTabsShowTheirScreens() {
         XCTAssertTrue(app.staticTexts["Your flight"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Layover"].tap()
@@ -962,6 +1051,56 @@ final class AirBorderUITests: XCTestCase {
         print("AIRBORDER_WALK_END \(Date().timeIntervalSince1970)")
     }
 
+    func testFinishedAndSkippedCafeStayResolvedAfterRelaunchAndAddingAnotherStop() throws {
+        guard let port = ProcessInfo.processInfo.environment["CAFE_WALK_PORT"],
+              let airportPort = ProcessInfo.processInfo.environment["AIRPORT_PROVIDER_PORT"] else {
+            throw XCTSkip("Run with the café walk driver and airport provider")
+        }
+        for action in ["finishCafeStop", "skipCafeStop"] {
+            try replayControl("pause", port: port)
+            try replayControl("reset", port: port)
+            for control in ["network-on", "feed-on", "current-gate", "gate/105", "planning-clear",
+                            "planning-flight-on-time", "planning-refresh"] {
+                try replayControl(control, port: airportPort)
+            }
+            relaunch(["-gateUpdate", "off", "--uitesting", "--qa-indoor-feed",
+                      "http://127.0.0.1:\(port)/reading", "--qa-official-walk", "cafe",
+                      "--qa-airport-provider", "http://127.0.0.1:\(airportPort)/v1/assignment"])
+            app.tabBars.buttons["Layover"].tap()
+            let review = app.buttons["reviewCafeOffer"]
+            XCTAssertTrue(review.waitForExistence(timeout: 6))
+            review.tap()
+            app.buttons["addReviewedCafe"].tap()
+            app.tabBars.buttons["Route"].tap()
+            XCTAssertTrue(app.staticTexts["Walk to Curacion Cafe"].waitForExistence(timeout: 5))
+            try replayControl("resume", port: port)
+            XCTAssertTrue(app.buttons[action].waitForExistence(timeout: 10))
+            try replayControl("pause", port: port)
+            app.buttons[action].tap()
+            XCTAssertTrue(app.staticTexts["Continue to Gate 105"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["finishCafeStop"].exists)
+
+            app.terminate()
+            app.launchArguments.removeAll { $0 == "-resetState" }
+            app.launch()
+            app.tabBars.buttons["Route"].tap()
+            XCTAssertTrue(app.staticTexts["Continue to Gate 105"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["finishCafeStop"].exists)
+            app.tabBars.buttons["Layover"].tap()
+            XCTAssertFalse(app.buttons["planBar"].exists, "The resolved visit is saved, but is no longer a remaining stop")
+            app.buttons["add-anaLounge"].tap()
+            XCTAssertTrue(app.buttons["planBar"].label.contains("1 stop"))
+            app.tabBars.buttons["Flight"].tap()
+            // Flight uses the timeline lane; the dedicated Plan page uses stop rows.
+            XCTAssertTrue(app.buttons["lane-anaLounge"].waitForExistence(timeout: 3))
+            XCTAssertFalse(app.buttons["lane-cafe"].exists)
+            snapshot("cafe-\(action)-resolved-flight")
+            app.tabBars.buttons["Route"].tap()
+            XCTAssertTrue(app.staticTexts["Follow the signs to ANA LOUNGE"].waitForExistence(timeout: 3))
+            XCTAssertFalse(app.staticTexts["Walk to Curacion Cafe"].exists)
+        }
+    }
+
     func testAdaptiveHanedaCrowdExposesAQuieterConcourseOption() throws {
         guard let port = ProcessInfo.processInfo.environment["ADAPTIVE_WALK_PORT"] else {
             throw XCTSkip("Run with the adaptive Haneda walk driver")
@@ -1301,6 +1440,22 @@ final class AirBorderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["remove-anaLounge"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["arrive-anaLounge"].exists)
         lounge.tap()
+
+        // The same expired report must suppress precise stop deadlines in both
+        // navigation modes, not only in the Plan card.
+        app.buttons["routeButton"].tap()
+        let instruction = app.staticTexts["routeInstruction"]
+        for _ in 0..<12 {
+            if instruction.label == "Stop at Curacion Cafe" { break }
+            guard app.buttons["nextStep"].exists else { break }
+            app.buttons["nextStep"].tap()
+        }
+        XCTAssertEqual(instruction.label, "Stop at Curacion Cafe")
+        XCTAssertTrue(app.staticTexts["Wait unavailable"].exists)
+        XCTAssertFalse(instruction.label.contains("leave by"))
+        app.buttons["mode-camera"].tap()
+        XCTAssertEqual(instruction.label, "Stop at Curacion Cafe")
+        XCTAssertFalse(instruction.label.contains("leave by"))
 
         app.terminate()
         app.launchArguments.removeAll { $0 == "-resetState" }

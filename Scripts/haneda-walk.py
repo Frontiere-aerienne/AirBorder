@@ -142,6 +142,18 @@ def choose_device(requested=None):
     return {"udid": device_id, "name": "AirBorder Haneda Walk", "state": "Shutdown"}
 
 
+def device_window_command(developer, device_id):
+    """Use Xcode 27's Device Hub, retaining compatibility with older Xcode."""
+    developer = Path(developer)
+    hub = developer.parent / "Applications/DeviceHub.app"
+    if hub.is_dir():
+        return ["open", "-a", str(hub)], "Device Hub"
+    simulator = developer / "Applications/Simulator.app"
+    if simulator.is_dir():
+        return ["open", "-a", str(simulator), "--args", "-CurrentDeviceUDID", device_id], "Simulator"
+    raise RuntimeError("The selected Xcode has neither Device Hub nor Simulator. Select a complete Xcode installation and try again.")
+
+
 def launch_app(session, args):
     device = choose_device(args.device)
     if device["state"] != "Booted":
@@ -163,15 +175,13 @@ def launch_app(session, args):
          "-walkingSpeed", "5.6", "-gateUpdate", "off", "--uitesting", "--qa-open-route",
          "--qa-indoor-feed", session.indoor + "/reading", "--qa-official-walk", "adaptive",
          "--qa-airport-provider", session.airport + "/v1/assignment"])
-    # Resolve from the selected Xcode instead of relying on Launch Services to
-    # have indexed an app named Simulator (fresh Xcode installs may not have).
+    # Resolve from the selected Xcode. Xcode 27 replaced the old Simulator app
+    # with Device Hub; the missing legacy path does not imply a broken install.
     developer = Path(subprocess.check_output(["xcode-select", "-p"], text=True).strip())
-    simulator = developer / "Applications/Simulator.app"
-    if simulator.is_dir():
-        run(["open", "-a", str(simulator), "--args", "-CurrentDeviceUDID", device["udid"]])
-    else:
-        print("AirBorder is running, but this Xcode installation has no Simulator desktop app.\n"
-              "Install the full Xcode app to interact with its iPhone window. The walk controls still work.", flush=True)
+    command, window = device_window_command(developer, device["udid"])
+    run(command)
+    if window == "Device Hub":
+        print(f"In Device Hub, select {device['name']} in the sidebar if another device is selected.", flush=True)
     return device["udid"]
 
 
@@ -212,7 +222,7 @@ def main():
                 return
             if not args.drivers_only:
                 launch_app(session, args)
-            print("\nAirBorder Haneda walk controls are ready.\nIn the Simulator window, use Map and Camera to switch views.")
+            print("\nAirBorder Haneda walk controls are ready.\nIn the iPhone window, use Map and Camera to switch views.")
             print("The map image loads from Haneda; no API key or AI service is used.")
             print("\n1 Walk   2 Pause   3 Next position   4 Gate 108A   5 Gate 105")
             print("6 Close passage   7 Reopen passage   8 Restart walk   9 Status   Q Quit")

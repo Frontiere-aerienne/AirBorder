@@ -1,5 +1,15 @@
 # Project Context Ledger: AirportXRCompanion
 
+## Current publication checkpoint — November 30, 2026
+
+This entry supersedes older current-status claims below. The publication branch is `feat/haneda-scene-and-walk-launcher` / PR #22; do not merge it in this task. The approved route preview uses a value-only viewing cursor with Play/Pause, Restart and Exit; it cannot write driver position, saved stops or checkpoint confirmations. It restores the latest actual position and closes on gate/path changes, unavailable position or leaving Camera. Device Hub detection fixes interactive launching on Xcode 27 while preserving the older Simulator path.
+
+An audit of the older `airborder-wayfinding-followups` folder found its substantive app and driver changes covered by this branch except the `TERMINAL_REPLAY_ROUTE` launch selector. That option is restored with a hermetic shell-launch regression for all four routes and invalid input. The older dated ledger is preserved locally in the Downloads handoff; private agent settings are not part of publication.
+
+Current local verification: 81 native unit tests, all five focused driver-backed UI regressions and 32 independent Python tests passed. The new Finish/Skip UI test initially queried a Plan row on Flight; its assertion now checks the exact Flight timeline identifier and passed on rerun without changing app code. The two pre-existing P1 findings are fixed: unavailable café waits suppress route deadlines, and completed/skipped visits persist and are excluded from remaining plans. Fresh hosted results must be checked against the new commit after push; previous green runs are not evidence for this revision.
+
+`Documentation/Handoffs/2026-11-30-evaluation-clarification.md` identifies the current Google Doc and includes a public text snapshot without private comment threads. `Report/main.tex` is older and is deliberately not overwritten. Immediate report priority: clarify participant tasks and custom-reference versus actual Flighty comparison before any shortening or final-format reorganization. This publication does not edit the Google Doc, post comments, fabricate study results or alter the report's substantive content.
+
 ## Current handoff — HCI review and merge protection
 
 Updated November 8, 2026 (America/New_York). This checkpoint supersedes older **current status** statements below for the HCI browser/PR work. Historical native architecture and evidence remain available below; do not treat their dated build, disk-space, completion or workflow claims as current. Verify repository state and the exact PR head before acting.

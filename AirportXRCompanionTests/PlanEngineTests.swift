@@ -4,6 +4,89 @@
 import RealityKit
 import XCTest
 
+final class RoutePreviewTests: XCTestCase {
+    private func walk() -> OfficialGateWalkState {
+        let points: [TerminalReading.Point] = [.init(x: 0.1, y: 0.5), .init(x: 0.5, y: 0.5), .init(x: 0.5, y: 0.3)]
+        let path = OfficialGateWalkPath(frameID: OfficialGateWalkPath.gateWing,
+                                        destination: "t3-departure-gate-105", points: points, revision: 1)
+        var state = OfficialGateWalkState(path: path)
+        state.receive(TerminalReading(point: points[0], level: 3, floorConfirmed: true,
+                                      matchedNodeID: "t3-departure-concourse", source: "externalSignalReplay",
+                                      headingDegrees: 90, mapFrameID: path.frameID, sequence: 1, routeRevision: 1))
+        return state
+    }
+
+    func testPlaybackInterpolatesWithoutChangingTheActualWalkAndCannotFinishCheckpoints() throws {
+        let actual = walk()
+        let snapshot = actual
+        var preview = try XCTUnwrap(RoutePreview(walk: actual))
+        preview.advance(seconds: preview.duration * 0.3)
+        XCTAssertNotEqual(preview.reading.point, actual.confirmed?.point)
+        XCTAssertEqual(preview.reading.source, "routePreview")
+        XCTAssertEqual(actual, snapshot)
+        preview.advance(seconds: 100)
+        XCTAssertTrue(preview.finished)
+        XCTAssertFalse(preview.isPlaying)
+        XCTAssertNil(preview.guidance(gate: "105").checkpoint)
+        XCTAssertFalse(preview.guidance(gate: "105").canFinish)
+        XCTAssertEqual(actual, snapshot)
+    }
+
+    func testPauseRestartAndHeadingAtACorner() throws {
+        var preview = try XCTUnwrap(RoutePreview(walk: walk()))
+        let origin = preview.reading.point
+        preview.advance(seconds: 2)
+        preview.togglePlayback()
+        let paused = preview.reading
+        preview.advance(seconds: 2)
+        XCTAssertEqual(preview.reading, paused)
+        preview.togglePlayback()
+        preview.advance(seconds: preview.duration * 0.85)
+        XCTAssertEqual(try XCTUnwrap(preview.reading.headingDegrees), 0, accuracy: 0.01)
+        preview.restart()
+        XCTAssertEqual(preview.reading.point, origin)
+        XCTAssertTrue(preview.isPlaying)
+        XCTAssertEqual(preview.progress, 0)
+    }
+
+    func testChangedRouteInvalidatesThePreviewContextButCrowdRefreshDoesNot() throws {
+        let actual = walk()
+        let preview = try XCTUnwrap(RoutePreview(walk: actual))
+        var path = actual.path
+        path.crowdReport = .init(start: path.points[0], end: path.points[1], reportedAt: 1, delayMinutes: 3)
+        XCTAssertEqual(preview.context, RoutePreview.Context(path))
+        path.revision = 2
+        XCTAssertNotEqual(preview.context, RoutePreview.Context(path))
+    }
+
+    func testUnavailablePositionDoesNotOfferAPreview() {
+        var actual = walk()
+        actual.receive(nil)
+        XCTAssertNil(RoutePreview(walk: actual))
+    }
+
+    @MainActor
+    func testPreviewCannotChangeSavedStopsCheckpointConfirmationsOrRouteStep() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let store = JourneyStore(walkingData: FixedWalkingData(kmh: 5.6), defaults: defaults, reset: true)
+        store.confirmStep("security")
+        store.skipStep("passport")
+        store.add(.cafe)
+        let stops = store.plan.stops
+        let checklist = store.checklist
+        let step = store.routeStep
+        let revision = store.gateAssignmentRevision
+        var preview: RoutePreview? = try XCTUnwrap(RoutePreview(walk: walk()))
+        preview?.advance(seconds: 100)
+        preview?.restart()
+        preview = nil // Exit simply discards the viewing cursor.
+        XCTAssertEqual(store.plan.stops, stops)
+        XCTAssertEqual(store.checklist, checklist)
+        XCTAssertEqual(store.routeStep, step)
+        XCTAssertEqual(store.gateAssignmentRevision, revision)
+    }
+}
+
 final class TerminalReplayStateTests: XCTestCase {
     private func reading(point: TerminalReading.Point? = .init(x: 0.46, y: 0.72), level: Int? = 3,
                          confirmed: Bool = true, node: String? = "t3-elevator-north",
@@ -557,6 +640,85 @@ final class JourneyStoreTests: XCTestCase {
     private func makeStore(kmh: Double? = nil) -> JourneyStore {
         let defaults = UserDefaults(suiteName: "JourneyStoreTests-\(UUID().uuidString)")!
         return JourneyStore(walkingData: FixedWalkingData(kmh: kmh), defaults: defaults)
+    }
+
+    func testExpiredCafeWaitSuppressesRouteDeadlinesUntilAFreshReport() {
+        let store = makeStore()
+        store.add(.cafe)
+        store.add(.anaLounge)
+        store.receiveDriverCafeWait(18)
+        let saved = store.plan
+        XCTAssertTrue(RouteSteps.steps(for: .direct, store: store).contains { $0.text.contains("leave by 16:38") })
+
+        store.receiveDriverCafeWait(nil)
+        for choice in RouteChoice.allCases {
+            let schedule = store.guidanceSchedule(for: choice)
+            XCTAssertFalse(schedule.timingAvailable)
+            XCTAssertEqual(schedule.stops.map(\.stop.id), [.cafe, .anaLounge])
+            let stops = RouteSteps.steps(for: choice, store: store).filter { $0.turn == .stop }
+            XCTAssertEqual(stops.count, 2)
+            XCTAssertTrue(stops.allSatisfy { !$0.text.contains("leave by") && $0.remaining == "Wait unavailable" })
+        }
+        XCTAssertEqual(store.plan, saved)
+
+        store.receiveDriverCafeWait(17)
+        XCTAssertTrue(store.guidanceSchedule(for: .direct).timingAvailable)
+        let recovered = RouteSteps.steps(for: .direct, store: store).filter { $0.turn == .stop }
+        XCTAssertEqual(recovered.map(\.remaining), ["Leave by 16:37", "Leave by 17:10"])
+        XCTAssertEqual(store.plan, saved)
+    }
+
+    func testCafeCompletionAndSkipPersistAndRemoveOnlyTheRemainingVisit() throws {
+        for resolution in [StopResolution.completed, .skipped] {
+            let name = "StopResolutionTests-\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+            defer { defaults.removePersistentDomain(forName: name) }
+            let store = JourneyStore(walkingData: FixedWalkingData(kmh: nil), defaults: defaults)
+            store.add(.cafe)
+            store.add(.anaLounge)
+            let original = store.plan
+            store.receiveDriverCafeWait(18)
+            store.applySuggestion()
+            XCTAssertNotNil(store.undoPlan)
+            store.resolveStop(.cafe, as: resolution)
+            XCTAssertNil(store.undoPlan, "An older Undo must not resurrect a finished visit")
+            XCTAssertEqual(store.plan.stops.map(\.id), original.stops.map(\.id), "Retain the selected stop record and order")
+            XCTAssertEqual(store.plan.stops.first?.resolution, resolution)
+            XCTAssertEqual(store.schedule.stops.map(\.stop.id), [.anaLounge])
+            XCTAssertFalse(RouteSteps.steps(for: .direct, store: store).contains { $0.text.contains("Curacion Cafe") })
+            store.receiveDriverCafeWait(nil)
+            XCTAssertFalse(store.planTimingUnavailable, "A finished café cannot make the remaining lounge timing unknown")
+            XCTAssertNil(store.suggestion)
+
+            let reopened = JourneyStore(walkingData: FixedWalkingData(kmh: nil), defaults: defaults)
+            XCTAssertEqual(reopened.plan.stops.first?.resolution, resolution)
+            XCTAssertEqual(reopened.guidanceSchedule(for: .direct).stops.map(\.stop.id), [.anaLounge])
+            let replay = TerminalReplay(arguments: ["--qa-indoor-feed", "http://127.0.0.1:8765/reading", "--qa-official-walk", "cafe"])
+            XCTAssertFalse(replay.shouldVisitCafe(store: reopened))
+        }
+    }
+
+    func testExplicitlyAddingTheVenueAgainStartsANewPendingVisit() {
+        let store = makeStore()
+        store.add(.cafe)
+        store.resolveStop(.cafe, as: .completed)
+        XCTAssertTrue(store.schedule.stops.isEmpty)
+        store.add(.cafe)
+        XCTAssertEqual(store.plan.stops.count, 1)
+        XCTAssertNil(store.plan.stops.first?.resolution)
+        XCTAssertEqual(store.schedule.stops.map(\.stop.id), [.cafe])
+    }
+
+    func testOldSavedStopsWithoutAResolutionDecodeAsPending() throws {
+        let encoded = try JSONEncoder().encode(Plan(stops: [.cafe]))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var stops = try XCTUnwrap(object["stops"] as? [[String: Any]])
+        stops[0].removeValue(forKey: "resolution")
+        object["stops"] = stops
+        let oldSave = try JSONSerialization.data(withJSONObject: object)
+        let decoded = try JSONDecoder().decode(Plan.self, from: oldSave)
+        XCTAssertTrue(try XCTUnwrap(decoded.stops.first).isPending)
+        XCTAssertEqual(PlanEngine.schedule(decoded, pace: .average).stops.map(\.stop.id), [.cafe])
     }
 
     func testSuggestionAppliesOnlyAfterApplyAndCanBeUndone() {

@@ -108,8 +108,9 @@ enum RouteSteps {
         for (i, edge) in edges.enumerated() {
             if let stop = stopAt[i] {
                 let leave = timed.stops.first { $0.stop.id == stop.id }?.end.description ?? ""
-                steps.append(RouteStep(distance: "Stop \(steps.filter { $0.turn == .stop }.count + 1)", text: "Stop at \(stop.name), leave by \(leave)",
-                                       turn: .stop, remaining: "Leave by \(leave)", remainingDetail: "\(minutes(i)) min walk left",
+                let text = timed.timingAvailable ? "Stop at \(stop.name), leave by \(leave)" : "Stop at \(stop.name)"
+                steps.append(RouteStep(distance: "Stop \(steps.filter { $0.turn == .stop }.count + 1)", text: text,
+                                       turn: .stop, remaining: timed.timingAvailable ? "Leave by \(leave)" : "Wait unavailable", remainingDetail: "\(minutes(i)) min walk left",
                                        position: CGFloat(i)))
             }
             if stopAt[i]?.id.requiresLift == true {
@@ -181,6 +182,7 @@ struct RouteView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var endedTerminalRoute = false
+    @State private var routePreview: RoutePreview?
 
     enum Mode { case map, camera }
     private enum ScrollTarget { case bottom }
@@ -266,6 +268,7 @@ struct RouteView: View {
         }
         .onChange(of: cameraRestricted) {
             if cameraRestricted {
+                routePreview = nil
                 mode = .map
                 cameraCovers = false
                 voice.stop()
@@ -277,19 +280,42 @@ struct RouteView: View {
         }
         .onChange(of: store.guidesDirectlyToGate) { store.routeStep = 1 }
         .onChange(of: store.gateAssignmentRevision) {
+            routePreview = nil
             gateMap = nil
             voice.invalidateGuidance()
         }
         .onChange(of: voiceGuidance.instruction) { voice.invalidateGuidance() }
-        .onChange(of: mode) { if mode != .map { voice.stop() } }
-        .onChange(of: store.tab) { if store.tab != .route { voice.stop() } }
+        .onChange(of: mode) {
+            if mode != .map { voice.stop() }
+            if mode != .camera { routePreview = nil }
+        }
+        .onChange(of: previewContext) { routePreview = nil }
+        .onChange(of: activeOfficialWalk?.positionAvailable) {
+            if activeOfficialWalk?.positionAvailable != true { routePreview = nil }
+        }
+        .onChange(of: store.tab) {
+            if store.tab != .route { voice.stop(); routePreview = nil }
+        }
         .onChange(of: showsMapInfo) { if showsMapInfo { voice.stop() } }
-        .onChange(of: scenePhase) { if scenePhase == .background { voice.stop() } }
+        .onChange(of: scenePhase) {
+            if scenePhase != .active { voice.stop(); routePreview = nil }
+        }
+        .task(id: routePreview?.isPlaying == true) {
+            guard routePreview?.isPlaying == true else { return }
+            var previous = ProcessInfo.processInfo.systemUptime
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                guard !Task.isCancelled, routePreview?.isPlaying == true else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                routePreview?.advance(seconds: now - previous)
+                previous = now
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
             let interruption = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             if interruption == AVAudioSession.InterruptionType.began.rawValue { voice.stop() }
         }
-        .onDisappear { voice.stop() }
+        .onDisappear { voice.stop(); routePreview = nil }
         .sheet(item: $gateMap) { link in
             NavigationStack {
                 GateMapBrowser(url: link.url) {
@@ -334,12 +360,14 @@ struct RouteView: View {
             }
             if let guidance = drivenGuidance {
                 if visibleMode == .camera {
-                    DrivenCameraGuidanceView(guidance: guidance,
+                    DrivenCameraGuidanceView(guidance: routePreview?.guidance(gate: store.gate) ?? guidance,
                                              passageBlocked: activeOfficialWalk?.showsClosure == true,
                                              pedestrians: scenePedestrians,
+                                             isPreview: routePreview != nil,
                                              end: finishDrivenRoute) {
-                        checkpointActions(guidance)
+                        if routePreview == nil { checkpointActions(guidance) }
                     }
+                    routePreviewControls
                 } else {
                     drivenMapCard(guidance)
                 }
@@ -362,6 +390,45 @@ struct RouteView: View {
             && store.tripFlight.number == TripFlight.sample.number && store.tripFlight.date == TripFlight.sample.date
             && (store.routeChoice == .direct || terminalReplay.isAdaptiveWalk)
             && (stops.isEmpty || (terminalReplay.isCafeWalk && stops == [.cafe]))
+    }
+
+    private var previewContext: RoutePreview.Context? {
+        activeOfficialWalk.map { RoutePreview.Context($0.path) }
+    }
+
+    private var routePreviewControls: some View {
+        HStack(spacing: 0) {
+            if let preview = routePreview {
+                Button { routePreview?.togglePlayback() } label: {
+                    Label(preview.isPlaying ? "Pause" : "Play", systemImage: preview.isPlaying ? "pause.fill" : "play.fill")
+                        .frame(minWidth: 94, minHeight: 44)
+                }
+                .accessibilityIdentifier("routePreviewPlayPause")
+                Divider().frame(height: 22)
+                Button { routePreview?.restart() } label: {
+                    Image(systemName: "arrow.counterclockwise").frame(minWidth: 48, minHeight: 44)
+                }
+                .accessibilityLabel("Restart preview")
+                .accessibilityIdentifier("routePreviewRestart")
+                Divider().frame(height: 22)
+                Button { routePreview = nil } label: {
+                    Label("Exit preview", systemImage: "xmark").frame(minWidth: 126, minHeight: 44)
+                }
+                .accessibilityIdentifier("routePreviewExit")
+            } else if let walk = activeOfficialWalk, RoutePreview(walk: walk) != nil {
+                Button { routePreview = RoutePreview(walk: walk) } label: {
+                    Label("Preview route", systemImage: "play.fill")
+                        .padding(.horizontal, 18).frame(minHeight: 44)
+                }
+                .accessibilityHint("Look ahead without changing your journey progress")
+                .accessibilityIdentifier("routePreviewStart")
+            }
+        }
+        .outfit(15, .semibold, AB.primary)
+        .background(AB.ice, in: Capsule())
+        .overlay(Capsule().strokeBorder(AB.primary, lineWidth: 1))
+        .buttonStyle(.pressable)
+        .frame(maxWidth: .infinity)
     }
 
     private var activeOfficialWalk: OfficialGateWalkState? {
@@ -514,7 +581,7 @@ struct RouteView: View {
                 terminalReplay.resolveCafe(store: store)
             }
             checkpointButton("Skip stop", id: "skipCafeStop", primary: false) {
-                terminalReplay.resolveCafe(store: store)
+                terminalReplay.resolveCafe(store: store, as: .skipped)
             }
         case let .confirmCafe(token):
             Text("Are you by the café entrance?").outfitText(16, .regular, AB.ice)

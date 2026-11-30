@@ -130,6 +130,10 @@ enum LoungeDirectory {
 
 // MARK: - Plan
 
+enum StopResolution: String, Codable {
+    case completed, skipped
+}
+
 struct PlanStop: Identifiable, Equatable, Codable {
     let id: PlaceID
     let name: String
@@ -142,6 +146,9 @@ struct PlanStop: Identifiable, Equatable, Codable {
     /// Times the traveller chose on the Flight plan card; nil uses the defaults in `StopTimes`.
     var arrive: ClockTime?
     var leave: ClockTime?
+    /// A traveler action, not a position-driver inference. Optional for older saved plans.
+    var resolution: StopResolution?
+    var isPending: Bool { resolution == nil }
 
     /// Older saves may contain both chosen times. Recovery uses their original visit duration.
     var plannedVisitMinutes: Int {
@@ -159,6 +166,7 @@ struct PlanStop: Identifiable, Equatable, Codable {
 
 struct Plan: Equatable, Codable {
     var stops: [PlanStop] = []
+    var pendingStops: [PlanStop] { stops.filter(\.isPending) }
 
     func contains(_ id: PlaceID) -> Bool { stops.contains { $0.id == id } }
     func index(of id: PlaceID) -> Int? { stops.firstIndex { $0.id == id } }
@@ -179,6 +187,9 @@ struct Schedule: Equatable {
     let walkToGate: Int
     let arriveAtGate: ClockTime
     let gateCloses: ClockTime
+    /// Spatial guidance remains usable when a pending stop's wait is unknown.
+    /// Consumers must not expose the numeric stop deadlines in that state.
+    var timingAvailable = true
 }
 
 struct QueueUpdate: Equatable, Codable {
@@ -214,7 +225,8 @@ enum PlanEngine {
         gateWalkAdjustment: Int = 0,
         notBefore: ClockTime? = nil
     ) -> Schedule {
-        guard let first = plan.stops.first else {
+        let pending = plan.pendingStops
+        guard let first = pending.first else {
             let walk = directWalk ?? WalkMatrix.minutes(.start, .gate, pace: pace)
             return Schedule(stops: [], leave: target - walk, walkToGate: walk, arriveAtGate: target, gateCloses: gateCloses)
         }
@@ -224,7 +236,7 @@ enum PlanEngine {
         var previousPlace = PlaceID.start
         var previousStop: PlanStop?
         var items: [ScheduledStop] = []
-        for stop in plan.stops {
+        for stop in pending {
             let walk = WalkMatrix.minutes(previousPlace, stop.id, pace: pace)
             time = max(time + walk, stop.arrive ?? time)
             let item = ScheduledStop(stop: stop, walkFromPrevious: walk, previous: previousStop, start: time)
@@ -240,7 +252,7 @@ enum PlanEngine {
     /// Applies a queue update to a stop's wait without changing anything else.
     static func applying(_ update: QueueUpdate, to plan: Plan) -> Plan {
         var plan = plan
-        guard let index = plan.index(of: update.stopID) else { return plan }
+        guard let index = plan.index(of: update.stopID), plan.stops[index].isPending else { return plan }
         plan.stops[index].visitMinutes = plan.stops[index].plannedVisitMinutes
         plan.stops[index].leave = nil
         plan.stops[index].waitMinutes = update.waitMinutes
@@ -255,13 +267,14 @@ enum PlanEngine {
         for plan: Plan, update: QueueUpdate, pace: WalkingPace,
         gateWalkAdjustment: Int = 0, notBefore: ClockTime? = nil
     ) -> PlanSuggestion? {
-        guard let index = plan.index(of: update.stopID) else { return nil }
+        guard let index = plan.index(of: update.stopID), plan.stops[index].isPending else { return nil }
         let extra = update.waitMinutes - plan.stops[index].waitMinutes
         guard extra > 0 else { return nil }
         let updated = applying(update, to: plan)
         let overrun = schedule(updated, pace: pace, gateWalkAdjustment: gateWalkAdjustment, notBefore: notBefore).arriveAtGate - SampleJourney.gateArrivalTarget
         guard overrun > 0 else { return nil }
         for candidate in plan.stops.indices.reversed() where candidate > index {
+            guard plan.stops[candidate].isPending else { continue }
             let shortened = updated.stops[candidate].plannedVisitMinutes - overrun
             guard shortened >= minimumVisit else { continue }
             var proposed = updated

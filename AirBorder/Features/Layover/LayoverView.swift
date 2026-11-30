@@ -35,7 +35,7 @@ struct LayoverView: View {
         }
         .scrollIndicators(.hidden)
         .safeAreaInset(edge: .bottom) {
-            if !store.plan.stops.isEmpty { planBar.padding(.bottom, 8) }
+            if !store.plan.pendingStops.isEmpty { planBar.padding(.bottom, 8) }
         }
         .background(AB.screen.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
@@ -48,8 +48,8 @@ struct LayoverView: View {
             HStack {
                 HStack(spacing: 8) {
                     Text("Your plan").outfitText(15, .bold, .white)
-                    Text("\(store.plan.stops.count)").outfitText(14, .bold, AB.gateText)
-                        .contentTransition(.numericText(value: Double(store.plan.stops.count)))
+                    Text("\(store.plan.pendingStops.count)").outfitText(14, .bold, AB.gateText)
+                        .contentTransition(.numericText(value: Double(store.plan.pendingStops.count)))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 1)
                         .background(AB.gateYellow, in: Capsule())
@@ -67,7 +67,7 @@ struct LayoverView: View {
             .padding(.horizontal, 12)
         }
         .buttonStyle(.pressable)
-        .accessibilityLabel("Your plan, \(store.plan.stops.count) \(store.plan.stops.count == 1 ? "stop" : "stops"). View plan")
+        .accessibilityLabel("Your plan, \(store.plan.pendingStops.count) \(store.plan.pendingStops.count == 1 ? "stop" : "stops"). View plan")
         .accessibilityIdentifier("planBar")
         .transition(.offset(y: 16).combined(with: .opacity))
     }
@@ -479,7 +479,7 @@ private struct VenueCard: View {
     @State private var warning: (title: String, message: String)?
 
     var body: some View {
-        let added = store.plan.contains(venue.id)
+        let added = store.plan.pendingStops.contains { $0.id == venue.id }
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {

@@ -248,6 +248,130 @@ struct OfficialGateWalkState: Equatable {
     }
 }
 
+/// A value-only viewing cursor. It has no journey-store reference and never sends
+/// readings to the position driver or checkpoint reducer. Source pixels set a
+/// comfortable presentation speed; they do not estimate the passenger's pace.
+struct RoutePreview {
+    struct Context: Equatable {
+        let frame: String
+        let destination: String
+        let points: [TerminalReading.Point]
+        let revision: Int?
+        let closure: OfficialGateWalkPath.Closure?
+        let junction: OfficialGateWalkPath.Junction?
+        let cafe: Bool
+        let quieter: Bool
+
+        init(_ path: OfficialGateWalkPath) {
+            frame = path.frameID; destination = path.destination; points = path.points
+            revision = path.revision; closure = path.closure; junction = path.junction
+            cafe = path.cafePending == true; quieter = path.prefersQuieter == true
+        }
+    }
+
+    let context: Context
+    let origin: TerminalReading
+    private let points: [TerminalReading.Point]
+    private let lengths: [Double]
+    private let total: Double
+    let duration: Double
+    private(set) var elapsed: Double = 0
+    private(set) var isPlaying = true
+
+    init?(walk: OfficialGateWalkState) {
+        guard walk.positionAvailable, walk.landmarkToken == nil,
+              walk.path.closure != .unavailable, let index = walk.index,
+              index + 1 < walk.path.points.count, let origin = walk.confirmed,
+              origin.floorConfirmed, origin.level == 3 else { return nil }
+        context = Context(walk.path)
+        self.origin = origin
+        points = Array(walk.path.points[index...])
+        let crop = walk.path.crop
+        lengths = zip(points, points.dropFirst()).map { a, b in
+            hypot(Double(b.x - a.x) * crop.width, Double(b.y - a.y) * crop.height)
+        }
+        total = lengths.reduce(0, +)
+        guard total > 0 else { return nil }
+        duration = max(5, min(45, total / 45))
+    }
+
+    var progress: Double { min(1, elapsed / duration) }
+    var finished: Bool { elapsed >= duration }
+
+    mutating func togglePlayback() {
+        if finished { restart() }
+        else { isPlaying.toggle() }
+    }
+
+    mutating func restart() { elapsed = 0; isPlaying = true }
+
+    mutating func advance(seconds: Double) {
+        guard isPlaying, seconds.isFinite, seconds > 0 else { return }
+        elapsed = min(duration, elapsed + seconds)
+        if finished { isPlaying = false }
+    }
+
+    private var segment: (index: Int, fraction: Double) {
+        var distance = progress * total
+        for (index, length) in lengths.enumerated() {
+            if distance < length { return (index, distance / length) }
+            distance -= length
+        }
+        return (lengths.count - 1, 1)
+    }
+
+    var reading: TerminalReading {
+        let leg = segment
+        let a = points[leg.index], b = points[leg.index + 1]
+        let point = TerminalReading.Point(x: a.x + (b.x - a.x) * Float(leg.fraction),
+                                          y: a.y + (b.y - a.y) * Float(leg.fraction))
+        let width: Double = context.frame == OfficialGateWalkPath.cafeConcourse ? 2100 : 1050
+        let bearing = Float(atan2(Double(b.x - a.x) * width, Double(a.y - b.y) * 420) * 180 / .pi)
+        return TerminalReading(point: point, level: origin.level, floorConfirmed: true,
+                               matchedNodeID: origin.matchedNodeID, source: "routePreview",
+                               headingDegrees: elapsed == 0 ? origin.headingDegrees : bearing,
+                               mapFrameID: context.frame, routeRevision: context.revision)
+    }
+
+    func guidance(gate: String) -> TerminalGuidance {
+        let target = context.cafe ? "Curacion Cafe" : "Gate \(gate)"
+        var text = finished ? target : "Continue to \(target)"
+        var turn: RouteStep.Turn = finished ? .stop : .straight
+        let leg = segment
+        // Explain an initial reversal and upcoming corners using the path's
+        // tangents. The preview pose is never submitted as a real observation.
+        func bearing(_ index: Int) -> Double {
+            let a = points[index], b = points[index + 1]
+            let width: Double = context.frame == OfficialGateWalkPath.cafeConcourse ? 2100 : 1050
+            return atan2(Double(b.x - a.x) * width, Double(a.y - b.y) * 420) * 180 / .pi
+        }
+        func direction(_ delta: Double) -> RouteStep.Turn {
+            let angle = (delta + 540).truncatingRemainder(dividingBy: 360) - 180
+            if abs(angle) >= 145 { return .turnBack }
+            if angle < -35 { return .left }
+            if angle > 35 { return .right }
+            return .straight
+        }
+        if !finished {
+            if leg.index == 0, leg.fraction * lengths[0] < 20 {
+                turn = direction(bearing(0) - Double(origin.headingDegrees ?? Float(bearing(0))))
+            } else if leg.index + 1 < lengths.count, (1 - leg.fraction) * lengths[leg.index] < 30 {
+                turn = direction(bearing(leg.index + 1) - bearing(leg.index))
+            }
+            switch turn {
+            case .left: text = "Turn left at the junction"
+            case .right: text = "Turn right at the junction"
+            case .turnBack: text = "Turn back along the concourse"
+            default: break
+            }
+        }
+        // A preview can display the destination but cannot offer End, Confirm,
+        // Finish stop or Skip stop. Those remain actions of actual navigation.
+        return .init(instruction: text, turn: turn,
+                     position: reading, location: origin.level.map { "\($0)F" })
+    }
+}
+
 struct OfficialGateWalkMap: View {
     private static let sourceSize = CGSize(width: 2778, height: 1700)
     let image: UIImage

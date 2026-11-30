@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# PROCEDURAL: Launches the app with explicit simulator-driver settings.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -68,6 +69,12 @@ if [[ "$MODE" == "ar-preview" ]]; then
   LAUNCH_ARGUMENTS=(--uitesting --launch-mode demo --qa-simulated-walk)
 elif [[ "$MODE" == "ar-external" ]]; then
   LAUNCH_ARGUMENTS=(--uitesting --launch-mode demo --qa-indoor-feed "$FEED_URL")
+  case "${TERMINAL_REPLAY_ROUTE:-gate}" in
+    gate|observation-deck|narita|narita-rail)
+      LAUNCH_ARGUMENTS+=(--qa-terminal-route "${TERMINAL_REPLAY_ROUTE:-gate}" -gateUpdate off)
+      ;;
+    *) echo "Choose gate, observation-deck, narita, or narita-rail for TERMINAL_REPLAY_ROUTE." >&2; exit 64 ;;
+  esac
 elif [[ "$MODE" == "ar-corelocation" ]]; then
   LAUNCH_ARGUMENTS=(--uitesting --launch-mode demo --qa-core-location-indoor)
 elif [[ "$MODE" == "walkthrough" ]]; then

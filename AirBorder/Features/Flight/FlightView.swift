@@ -77,7 +77,7 @@ struct FlightView: View {
     private var planSection: some View {
         PlanStripCard()
         // ponytail: the T2 deck visit keeps its own card; it is landside and not on the airside strip.
-        if store.t2VisitPlanned && store.plan.stops.isEmpty { AddedPlanCard() }
+        if store.t2VisitPlanned && store.plan.pendingStops.isEmpty { AddedPlanCard() }
     }
 }
 
@@ -459,7 +459,7 @@ struct PlanStripCard: View {
     /// Figma home Route: opens the route, which passes every stop in the plan.
     private func route() {
         if store.alerts[.gateChange] != nil { store.acknowledge(.gateChange) }
-        if store.plan.stops.isEmpty && store.t2VisitPlanned { return open(.t2Deck) }
+        if store.plan.pendingStops.isEmpty && store.t2VisitPlanned { return open(.t2Deck) }
         store.openRoute()
     }
 

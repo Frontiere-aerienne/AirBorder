@@ -325,7 +325,6 @@ final class TerminalReplay: ObservableObject {
     @Published private(set) var state: TerminalReplayState
     @Published private(set) var officialWalk: OfficialGateWalkState?
     @Published private(set) var floorImage: UIImage?
-    @Published private(set) var cafeResolved = false
     private let session = URLSession(configuration: .ephemeral, delegate: NoReplayRedirect(), delegateQueue: nil)
 
     init(arguments: [String]) {
@@ -411,7 +410,6 @@ final class TerminalReplay: ObservableObject {
         let base = endpoint.deletingLastPathComponent()
         let pathURL = base.appendingPathComponent("map-path")
         let quieter = store.routeChoice == .lessCrowded
-        if cafeResolved, !store.plan.contains(.cafe) { cafeResolved = false }
         let viaCafe = shouldVisitCafe(store: store)
         let control = "control/gate-\(gate.lowercased())" + (quieter ? "-quieter" : "") + (viaCafe ? "-cafe" : "")
         // The driver acknowledges unchanged requests without replacing its current trace.
@@ -451,13 +449,13 @@ final class TerminalReplay: ObservableObject {
     }
 
     func shouldVisitCafe(store: JourneyStore) -> Bool {
-        isCafeWalk && !cafeResolved && store.guidanceSchedule(for: store.routeChoice).stops.map(\.stop.id) == [.cafe]
+        isCafeWalk && store.guidanceSchedule(for: store.routeChoice).stops.map(\.stop.id) == [.cafe]
     }
 
-    func resolveCafe(store: JourneyStore) {
+    func resolveCafe(store: JourneyStore, as resolution: StopResolution = .completed) {
         guard shouldVisitCafe(store: store), let walk = officialWalk,
               walk.path.matches(gate: store.gate, frame: frame, viaCafe: true), walk.atCafe else { return }
-        cafeResolved = true
+        store.resolveStop(.cafe, as: resolution)
     }
 
     func confirmCafe(token: Int, store: JourneyStore) async {

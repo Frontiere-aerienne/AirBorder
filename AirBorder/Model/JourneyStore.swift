@@ -123,7 +123,9 @@ final class JourneyStore: ObservableObject {
     @Published private var driverCafeWait: Int?
     @Published private var driverCafeWaitIsUnavailable = false
     var cafeQueueUpdate: QueueUpdate { QueueUpdate(stopID: .cafe, waitMinutes: driverCafeWait ?? 18) }
-    var planTimingUnavailable: Bool { driverCafeWaitIsUnavailable && plan.contains(.cafe) }
+    var planTimingUnavailable: Bool {
+        driverCafeWaitIsUnavailable && plan.stops.contains { $0.id == .cafe && $0.isPending }
+    }
     private var queueUpdateHandled: Bool { didSet { persist() } }
 
     private let walkingData: WalkingDataSource
@@ -299,7 +301,9 @@ final class JourneyStore: ObservableObject {
         if guidesDirectlyToGate {
             return PlanEngine.schedule(Plan(), pace: pace, directWalk: gateWalkMinutes(for: choice))
         }
-        return schedule(for: choice)
+        var guidance = schedule(for: choice)
+        guidance.timingAvailable = !planTimingUnavailable
+        return guidance
     }
 
     func openRoute(directToGate: Bool = false) {
@@ -377,7 +381,18 @@ final class JourneyStore: ObservableObject {
     // MARK: Plan
 
     func add(_ stop: PlanStop) {
-        guard !plan.contains(stop.id) else { return }
+        if let index = plan.index(of: stop.id) {
+            guard !plan.stops[index].isPending else { return }
+            // Explicitly choosing this venue again starts a new visit; the driver
+            // cannot turn a completed visit back into a pending stop.
+            clearUndo()
+            var revisit = stop
+            revisit.resolution = nil
+            plan.stops[index] = revisit
+            plan.stops.sort { StopTimes.arrive($0) < StopTimes.arrive($1) }
+            refreshPlanGuidance()
+            return
+        }
         clearUndo()
         plan.stops.append(stop)
         plan.stops.sort { StopTimes.arrive($0) < StopTimes.arrive($1) }
@@ -431,6 +446,15 @@ final class JourneyStore: ObservableObject {
     func remove(_ id: PlaceID) {
         clearUndo()
         plan.stops.removeAll { $0.id == id }
+        refreshPlanGuidance()
+    }
+
+    /// Keep the selected stop as saved journey history, but stop scheduling it.
+    /// This shares the traveler's action with Flight, Plan, Map, Camera and relaunch recovery.
+    func resolveStop(_ id: PlaceID, as resolution: StopResolution) {
+        guard let index = plan.index(of: id), plan.stops[index].isPending else { return }
+        clearUndo()
+        plan.stops[index].resolution = resolution
         refreshPlanGuidance()
     }
 
@@ -510,7 +534,7 @@ final class JourneyStore: ObservableObject {
 
     /// Positive slack is measured against the planning target, after the remaining route.
     var minutesToSpare: Int {
-        let arrival = plan.stops.isEmpty ? now + gateWalkMinutes : max(now, schedule.leave) + schedule.walkToGate
+        let arrival = schedule.stops.isEmpty ? now + gateWalkMinutes : max(now, schedule.leave) + schedule.walkToGate
         return SampleJourney.gateArrivalTarget - arrival
     }
 
