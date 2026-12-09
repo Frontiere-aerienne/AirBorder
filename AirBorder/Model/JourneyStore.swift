@@ -100,6 +100,7 @@ final class JourneyStore: ObservableObject {
     /// A 30-minute visit to the Terminal 2 Observation Deck (landside).
     @Published var t2VisitPlanned: Bool { didSet { persist() } }
     private var toastAction: (() -> Void)?
+    private var toastExpiry: Task<Void, Never>?
     @Published private(set) var health: HealthConnection { didSet { persist() } }
     @Published private(set) var walkingSpeedKmh: Double?
     @Published private(set) var lastHealthSync: Date?
@@ -800,18 +801,25 @@ final class JourneyStore: ObservableObject {
     // MARK: Toasts (Figma section "Toasts")
 
     func showToast(_ message: ToastMessage, action: (() -> Void)? = nil) {
+        toastExpiry?.cancel()
         toast = message
         toastAction = action
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(4))
-            if toast == message { toast = nil; toastAction = nil }
+        // Leave time to read the changed plan before choosing Undo.
+        let duration: Duration = action == nil ? .seconds(4) : .seconds(12)
+        toastExpiry = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: duration) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.toast = nil
+            self?.toastAction = nil
         }
     }
 
     func performToastAction() {
-        toastAction?()
+        toastExpiry?.cancel()
+        let action = toastAction
         toast = nil
         toastAction = nil
+        action?()
     }
 
     // MARK: Persistence
