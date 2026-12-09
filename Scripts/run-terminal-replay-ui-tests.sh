@@ -132,6 +132,7 @@ if (( $# == 0 )); then
     testCameraGuidanceKeepsTheStepAndFallsBackToTheMap \
     testUnclearTicketPhotoCanBeRetakenReviewedCorrectedAndSaved \
     testSignScanRetriesAndRecognizesTheGateWithoutAdvancingTheRoute \
+    testRouteVoiceResolvesSystemPermissionsBeforeReportingAvailability \
     testRouteVoiceStartsFromAnAccessibleControlAndCanBeStopped \
     testGateAlertActionsStayReachableWithAccessibilityText; do
     set -- "$@" "-only-testing:$ui_target/$test_name"

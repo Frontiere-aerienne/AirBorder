@@ -1,6 +1,8 @@
 // PROCEDURAL: Verifies native interface behavior with scripted journeys.
 
+import AVFAudio
 import Foundation
+import Network
 import XCTest
 
 final class AirBorderUITests: XCTestCase {
@@ -834,47 +836,94 @@ final class AirBorderUITests: XCTestCase {
         snapshot("official-walk-at-108A")
     }
 
-    func testRouteVoiceStartsFromAnAccessibleControlAndCanBeStopped() {
-        if let port = ProcessInfo.processInfo.environment["ROUTE_SPEECH_PORT"] {
-            relaunch(["--uitesting", "--qa-route-speech-port", port])
+    func testRouteVoiceStartsFromAnAccessibleControlAndCanBeStopped() throws {
+        // Hold the simulator's transcription request open so Stop is exercised
+        // during real listening, regardless of microphone or dictation availability.
+        let ready = expectation(description: "Loopback transcriber ready")
+        let received = expectation(description: "Voice session submitted its recording")
+        let disconnected = expectation(description: "Stop cancelled the pending request")
+        let queue = DispatchQueue(label: "AirBorderTests.PendingTranscription")
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let listener = try NWListener(using: parameters)
+        defer { listener.cancel() }
+        listener.stateUpdateHandler = { state in
+            if case .ready = state { ready.fulfill() }
         }
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: queue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+                guard data?.isEmpty == false else { return }
+                received.fulfill()
+                // There is deliberately no transcript until the client ends this request.
+                connection.receive(minimumIncompleteLength: 65536, maximumLength: 65536) { _, _, done, error in
+                    if done || error != nil { disconnected.fulfill() }
+                    connection.cancel()
+                }
+            }
+        }
+        listener.start(queue: queue)
+        wait(for: [ready], timeout: 4)
+        let port = try XCTUnwrap(listener.port)
+        let wav = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: wav) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1))
+        let silence = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 160))
+        silence.frameLength = 160
+        silence.floatChannelData?[0].initialize(repeating: 0, count: 160)
+        try AVAudioFile(forWriting: wav, settings: format.settings).write(from: silence)
+        app.launchEnvironment["AIRBORDER_ROUTE_SPEECH_FIXTURE"] = wav.path
+        relaunch(["-gateUpdate", "off", "--uitesting", "--qa-route-speech-port", String(port.rawValue)])
         app.tabBars.buttons["Route"].tap()
-        let talk = app.buttons["routeVoiceToggle"]
-        XCTAssertTrue(talk.waitForExistence(timeout: 4))
-        XCTAssertEqual(talk.label, "Talk")
-        XCTAssertGreaterThanOrEqual(talk.frame.height, 44)
-        talk.tap()
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for _ in 0..<2 {
-            let allow = springboard.alerts.buttons["Allow"].firstMatch
-            let ok = springboard.alerts.buttons["OK"].firstMatch
-            if allow.waitForExistence(timeout: 0.7) { allow.tap() }
-            else if ok.exists { ok.tap() }
-        }
+        let toggle = app.buttons["routeVoiceToggle"]
+        XCTAssertEqual(toggle.label, "Talk")
+        XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
+        toggle.tap()
+        wait(for: [received], timeout: 6)
         let status = app.staticTexts["routeVoiceStatus"]
-        XCTAssertTrue(status.waitForExistence(timeout: 3))
-        if talk.label == "Stop" {
-            // A live microphone can receive speech before the test reads the status.
-            XCTAssertFalse(status.label.isEmpty)
-            XCTAssertTrue(talk.isHittable)
-            XCTAssertLessThanOrEqual(talk.frame.maxY, app.tabBars.firstMatch.frame.minY)
-            snapshot("route-voice-active")
-            talk.tap()
-            XCTAssertEqual(talk.label, "Talk")
-            XCTAssertFalse(status.exists)
-        } else {
+        XCTAssertEqual(status.label, "Listening…")
+        XCTAssertEqual(toggle.label, "Stop")
+        XCTAssertTrue(toggle.isHittable)
+        XCTAssertLessThanOrEqual(toggle.frame.maxY, app.tabBars.firstMatch.frame.minY)
+        toggle.tap()
+        wait(for: [disconnected], timeout: 4)
+        XCTAssertEqual(toggle.label, "Talk")
+        XCTAssertTrue(status.waitForNonExistence(timeout: 2))
+    }
+
+    func testRouteVoiceResolvesSystemPermissionsBeforeReportingAvailability() {
+        app.terminate()
+        app.resetAuthorizationStatus(for: .microphone)
+        app.launch()
+        app.tabBars.buttons["Route"].tap()
+        let toggle = app.buttons["routeVoiceToggle"]
+        toggle.tap()
+        let status = app.staticTexts["routeVoiceStatus"]
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deadline = Date().addingTimeInterval(15)
+        repeat {
+            let alert = system.alerts.firstMatch
+            if alert.exists {
+                let message = alert.label.lowercased()
+                guard message.contains("microphone") || message.contains("speech") else {
+                    XCTFail("Unexpected system alert: " + alert.label)
+                    return
+                }
+                let allow = alert.buttons["Allow"]
+                (allow.exists ? allow : alert.buttons["OK"]).tap()
+            } else if status.exists && status.label != "Starting voice…" {
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        } while Date() < deadline
+        XCTAssertTrue(status.exists)
+        XCTAssertNotEqual(status.label, "Starting voice…")
+        if toggle.label == "Talk" {
             XCTAssertTrue(["Voice is unavailable on this device.", "Microphone unavailable.",
                            "Allow microphone access in Settings to talk.", "Allow speech access in Settings to talk.",
-                           "Couldn’t hear you. Tap Talk to try again."].contains(status.label),
-                          status.label)
-            XCTAssertTrue(app.staticTexts["Follow the Gates 105–109 sign"].exists)
-            let tabBar = app.tabBars.firstMatch
-            if !talk.isHittable || talk.frame.maxY > tabBar.frame.minY {
-                app.swipeUp()
-            }
-            XCTAssertTrue(talk.isHittable)
-            snapshot("route-voice-unavailable")
+                           "Couldn’t hear you. Tap Talk to try again."].contains(status.label), status.label)
         }
+        XCTAssertTrue(app.staticTexts["Follow the Gates 105–109 sign"].exists)
     }
 
     func testRouteVoiceRecognizesRecordedSpeechLocallyAndAnswers() throws {

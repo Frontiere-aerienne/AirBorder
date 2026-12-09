@@ -491,27 +491,30 @@ struct RouteView: View {
     }
 
     private var voiceControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if voice.isActive || voice.answer != nil {
+        // Bind the action to the control the traveler saw, even if recognition ends mid-gesture.
+        let showsStop = voice.isActive
+        return VStack(alignment: .leading, spacing: 8) {
+            if showsStop || voice.answer != nil {
                 Text(voice.answer ?? (voice.state == .preparing ? "Starting voice…" : "Listening…"))
                     .outfitText(16, .medium, AB.ticket)
                     .accessibilityIdentifier("routeVoiceStatus")
             }
             Button {
-                if voice.isActive { voice.stop() }
+                if showsStop { voice.stop() }
                 else { voice.start { voiceGuidance } }
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: voice.isActive ? "stop.fill" : "mic").foregroundStyle(AB.primary)
-                    Text(voice.isActive ? "Stop" : "Talk").outfitText(16, .semibold, AB.primary)
+                    Image(systemName: showsStop ? "stop.fill" : "mic").foregroundStyle(AB.primary)
+                    Text(showsStop ? "Stop" : "Talk").outfitText(16, .semibold, AB.primary)
                 }
                 .padding(.horizontal, 17)
                 .frame(minHeight: 44)
                 .background(.white, in: Capsule())
                 .overlay(Capsule().strokeBorder(AB.border))
             }
+            .id(showsStop)
             .buttonStyle(.pressable)
-            .accessibilityHint(voice.isActive ? "Ends voice guidance" : "Ask which gate or what’s next")
+            .accessibilityHint(showsStop ? "Ends voice guidance" : "Ask which gate or what’s next")
             .accessibilityIdentifier("routeVoiceToggle")
         }
     }
