@@ -764,6 +764,7 @@ final class JourneyStoreTests: XCTestCase {
             XCTAssertEqual(schedule.stops.map(\.stop.id), [.cafe, .anaLounge])
             let stops = RouteSteps.steps(for: choice, store: store).filter { $0.turn == .stop }
             XCTAssertEqual(stops.count, 2)
+            XCTAssertEqual(stops.compactMap(\.stopID), [.cafe, .anaLounge])
             XCTAssertTrue(stops.allSatisfy { !$0.text.contains("leave by") && $0.remaining == "Wait unavailable" })
         }
         XCTAssertEqual(store.plan, saved)
@@ -814,6 +815,21 @@ final class JourneyStoreTests: XCTestCase {
         XCTAssertEqual(store.plan.stops.count, 1)
         XCTAssertNil(store.plan.stops.first?.resolution)
         XCTAssertEqual(store.schedule?.stops.map(\.stop.id), [.cafe])
+    }
+
+    func testReaddedCafeUsesCurrentWaitAfterAcceptingAndResolvingPreviousVisit() {
+        for resolution in [StopResolution.completed, .skipped] {
+            let store = makeStore()
+            store.add(.cafe)
+            store.add(.anaLounge)
+            store.receiveDriverCafeWait(18)
+            store.keepPlan()
+            store.resolveStop(.cafe, as: resolution)
+            store.add(.cafe)
+            XCTAssertEqual(store.schedule?.stops.first?.stop.waitMinutes, 18)
+            XCTAssertEqual(store.schedule.arriveAtGate.description, "17:15")
+            XCTAssertNotNil(store.suggestion)
+        }
     }
 
     func testOldSavedStopsWithoutAResolutionDecodeAsPending() throws {
