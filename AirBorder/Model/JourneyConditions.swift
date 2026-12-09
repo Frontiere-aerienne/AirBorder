@@ -57,6 +57,7 @@ enum AlertKind: String, Codable, Hashable, CaseIterable {
 /// Facts captured together for one alert, so an older action cannot act on a new event.
 struct AlertPresentation: Hashable {
     let kind: AlertKind
+    let assignment: JourneyStore.GateAssignment
     let recordID: UUID?
     let gate: String
     let previousGate: String
