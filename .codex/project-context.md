@@ -9,6 +9,17 @@ An audit of the older `airborder-wayfinding-followups` folder found its substant
 Current local verification: 81 native unit tests, all five focused driver-backed UI regressions and 32 independent Python tests passed. The new Finish/Skip UI test initially queried a Plan row on Flight; its assertion now checks the exact Flight timeline identifier and passed on rerun without changing app code. The two pre-existing P1 findings are fixed: unavailable café waits suppress route deadlines, and completed/skipped visits persist and are excluded from remaining plans. Fresh hosted results must be checked against the new commit after push; previous green runs are not evidence for this revision.
 
 `Documentation/Handoffs/2026-11-30-evaluation-clarification.md` identifies the current Google Doc and includes a public text snapshot without private comment threads. `Report/main.tex` is older and is deliberately not overwritten. Immediate report priority: clarify participant tasks and custom-reference versus actual Flighty comparison before any shortening or final-format reorganization. This publication does not edit the Google Doc, post comments, fabricate study results or alter the report's substantive content.
+## November 13 — standalone indoor replay on the rebuilt iOS app
+
+Started from main `404ade3` after app PR #1 merged. The rebuilt Swift app had
+no consumer for the existing HTTP replay flag. Added a Debug Simulator-only
+loopback client for the scripted Haneda Gate 105 route, plus standalone driver
+HTTP checks and an XCUITest that asserts the live route card responds to replay
+and reset without manual advancement. iOS CI runs the two new layers separately
+while retaining the original unit and UI tests. The standalone checks (2/2)
+and the focused driver-to-app test (1/1, iPhone 18 Pro simulator, iOS 27.0,
+Xcode 27.1) passed locally. This covers scripted floor/landmark labels and their
+handoff, not physical tracking, Core Location injection, or a surveyed terminal.
 
 ## Current handoff — HCI review and merge protection
 
