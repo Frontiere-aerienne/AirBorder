@@ -28,13 +28,13 @@ enum JourneyCondition: Hashable {
     /// The next flight leaves from another airport (Haneda → Narita).
     case airportTransfer
 
-    /// Most urgent first: at risk, return now, gate change, arrival after closure, airport transfer.
+    /// Timing constraints take priority over gate information.
     var priority: Int {
         switch self {
-        case .boardingAtRisk: 0
-        case .returnNow: 1
-        case .gateChanged: 2
-        case .arrivesAfterClosure: 3
+        case .arrivesAfterClosure: 0
+        case .boardingAtRisk: 1
+        case .returnNow: 2
+        case .gateChanged: 3
         case .airportTransfer: 4
         }
     }
@@ -52,6 +52,17 @@ enum JourneyCondition: Hashable {
 /// Alerts that open the Figma "Alerts" screen.
 enum AlertKind: String, Codable, Hashable, CaseIterable {
     case gateChange, returnNow, boardingAtRisk
+}
+
+/// Facts captured together for one alert, so an older action cannot act on a new event.
+struct AlertPresentation: Hashable {
+    let kind: AlertKind
+    let recordID: UUID?
+    let gate: String
+    let previousGate: String
+    let issuedAt: ClockTime
+    let closes: ClockTime?
+    let flightDate: String
 }
 
 struct ConditionInputs {
@@ -98,6 +109,8 @@ enum JourneyConditions {
 
 /// Whether the traveller has seen and acted on an alert.
 struct AlertRecord: Codable, Equatable {
+    /// Optional so records saved before alert identities were introduced still decode.
+    var id: UUID? = UUID()
     /// Airport time the situation began, shown as "15 Oct, 12:00".
     var issuedAt: ClockTime
     /// When the Alerts screen first showed it.

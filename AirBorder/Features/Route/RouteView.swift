@@ -357,7 +357,8 @@ struct RouteView: View {
     }
 
     private var routeContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let assignment = store.gateAssignment
+        return VStack(alignment: .leading, spacing: 10) {
             if !(visibleMode == .camera && cameraCovers) {
                 Text(routeTitle).outfitText(30, .bold).tracking(-1.1)
                     .accessibilityAddTraits(.isHeader)
@@ -389,7 +390,7 @@ struct RouteView: View {
                                              passageBlocked: activeOfficialWalk?.showsClosure == true,
                                              pedestrians: scenePedestrians,
                                              isPreview: routePreview != nil,
-                                             end: finishDrivenRoute) {
+                                             end: { finishDrivenRoute(for: assignment) }) {
                         if routePreview == nil { checkpointActions(guidance) }
                     }
                     routePreviewControls
@@ -524,20 +525,24 @@ struct RouteView: View {
     }
 
     private func routeCard(map: Bool) -> some View {
-        RouteCard(guide: .manual($store.routeStep, guidanceSteps), showsChoice: store.hasConcourseCoverage) {
+        let assignment = store.gateAssignment
+        let gateAlert = store.alertPresentation(for: .gateChange)
+        return RouteCard(guide: .manual($store.routeStep, guidanceSteps), showsChoice: store.hasConcourseCoverage) {
             if map && store.hasConcourseCoverage { concourse }
         } end: {
+            guard assignment == store.gateAssignment else { return }
             mode = .map
             store.finishRoute()
             Haptics.success()
             guard !store.isAirportTransfer else { return }
-            if store.alerts[.gateChange] != nil { store.acknowledge(.gateChange) }
+            if let gateAlert { store.acknowledge(gateAlert) }
             let boarding = store.journey.boarding.map { ", boarding \($0)" } ?? ""
-            store.showToast(ToastMessage(text: "Arrived, Gate \(store.gate), \(store.outbound.number)\(boarding)."))
+            store.showToast(ToastMessage(text: "Arrived, Gate \(assignment.code), \(store.outbound.number)\(boarding)."))
         }
     }
 
     private func drivenMapCard(_ guidance: TerminalGuidance) -> some View {
+        let assignment = store.gateAssignment
         let gate = store.gate
         let walk = activeOfficialWalk
         let lastWalk = walk ?? (terminalReplay.isCafeWalk ? terminalReplay.officialWalk : nil)
@@ -566,7 +571,7 @@ struct RouteView: View {
                         }
                 }
             } end: {
-                finishDrivenRoute()
+                finishDrivenRoute(for: assignment)
             }
             if guidance.checkpoint != nil {
                 VStack(alignment: .leading, spacing: 8) {
@@ -638,7 +643,8 @@ struct RouteView: View {
         .accessibilityIdentifier(id)
     }
 
-    private func finishDrivenRoute() {
+    private func finishDrivenRoute(for assignment: JourneyStore.GateAssignment) {
+        guard assignment == store.gateAssignment else { return }
         mode = .map
         if terminalReplay.officialGate != nil {
             store.finishRoute()
@@ -707,25 +713,25 @@ struct RouteView: View {
 
     private func routeSheet(step: RouteStep) -> InfoSheet {
         guard store.hasConcourseCoverage, airportProvider.supports(store) else { return Sheets.aboutMap(walk: store.knownGateWalkMinutes(for: store.routeChoice), details: store.hasConcourseCoverage ? store.journey.presentation : nil) }
-        let gate = store.gate
-        let revision = store.gateAssignmentRevision
+        let assignment = store.gateAssignment
+        let gate = assignment.code
         return InfoSheet(title: "Your route", rows: [
             SheetRow(icon: "tileGate", label: "Gate \(gate)", detail: "Haneda · Terminal 3, 3F"),
             SheetRow(icon: "tileMap", label: "Current step", detail: step.text),
         ], button: ("Open gate map", {
-            Task { await openGateMap(gate: gate, revision: revision) }
+            Task { await openGateMap(for: assignment) }
         }))
     }
 
-    private func openGateMap(gate: String, revision: Int) async {
+    private func openGateMap(for displayed: JourneyStore.GateAssignment) async {
         let assignment = await airportProvider.refresh(store: store)
         // A new gate invalidates this sheet's destination. The usual gate alert handles the update.
         guard store.tab == .route else { return }
-        guard store.gate == gate, store.gateAssignmentRevision == revision else {
+        guard store.gateAssignment == displayed else {
             showsMapInfo = false
             return
         }
-        guard let assignment, assignment.gate == gate, let url = airportProvider.mapURL(for: assignment) else {
+        guard let assignment, assignment.gate == displayed.code, let url = airportProvider.mapURL(for: assignment) else {
             showsMapInfo = false
             store.showToast(ToastMessage(text: "Gate map unavailable. Continue in AirBorder."))
             return

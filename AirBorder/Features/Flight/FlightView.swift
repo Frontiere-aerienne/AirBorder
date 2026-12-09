@@ -290,6 +290,8 @@ struct PlanStripCard: View {
     }
 
     private func header(_ timed: Schedule) -> some View {
+        let assignment = store.gateAssignment
+        let gateAlert = store.alertPresentation(for: .gateChange)
         let timingLabel = store.planTimingUnavailable ? "Gate arrival —" :
             (timed.stops.isEmpty ? "Leave by \(timed.leave)" : "Estimated gate arrival \(timed.arriveAtGate)")
         let timingColor = store.planTimingUnavailable ? AB.secondary : ((store.minutesToSpare ?? 0) < 0 ? AB.alert : AB.primary)
@@ -302,7 +304,7 @@ struct PlanStripCard: View {
                     .accessibilityIdentifier("planGateTiming")
             }
             Spacer()
-            Button(action: route) {
+            Button { route(assignment: assignment, alert: gateAlert) } label: {
                 HStack(spacing: 9) {
                     Image("icWalkWhite").resizable().frame(width: 21, height: 21)
                     Text("Route").outfitText(14, .semibold, .white)
@@ -467,8 +469,9 @@ struct PlanStripCard: View {
     }
 
     /// Figma home Route: opens the route, which passes every stop in the plan.
-    private func route() {
-        if store.alerts[.gateChange] != nil { store.acknowledge(.gateChange) }
+    private func route(assignment: JourneyStore.GateAssignment, alert: AlertPresentation?) {
+        guard store.canOpenPlanRoute(for: assignment) else { return }
+        if let alert, !store.acknowledge(alert) { return }
         if store.hasConcourseCoverage && store.plan.pendingStops.isEmpty && store.t2VisitPlanned { return open(.t2Deck) }
         store.openRoute()
     }

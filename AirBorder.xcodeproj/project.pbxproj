@@ -39,6 +39,7 @@
 		7AA0EED91EFF970BFF22FD74 /* Journey.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB268ECE71E817D7A889B470 /* Journey.swift */; };
 		8288295C92B33B01AF2482CC /* TicketReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3115B11DE02A901AC9C5FD64 /* TicketReader.swift */; };
 		85DBAA75AD413E306888B930 /* ReplayShuttle.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 5DE37DBA064E01C5096F933D /* ReplayShuttle.usdz */; };
+		8A2F9B01B941D3E7F29F31B0 /* IndoorReplayIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B312D05D45A6531A0B0CC4D /* IndoorReplayIntegrationTests.swift */; };
 		8E4308EA4FC86F821CF146C8 /* AirBorderUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B236BD847C0EBAB4E5B5CB6D /* AirBorderUITests.swift */; };
 		907A7B5A605192A18529163C /* WalkingData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39D38F3674EE327922577614 /* WalkingData.swift */; };
 		9F96B738899CF4BCFBBD2E75 /* LayoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97F95E134F514A15FD5FC28E /* LayoverView.swift */; };
@@ -102,6 +103,7 @@
 		5090071A59E95C9D6209297D /* PlanExtrasViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanExtrasViews.swift; sourceTree = "<group>"; };
 		515D0E8E56B1497DDA6C0989 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		55D99B0F84774035FC9ED7B2 /* Motion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Motion.swift; sourceTree = "<group>"; };
+		5B312D05D45A6531A0B0CC4D /* IndoorReplayIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IndoorReplayIntegrationTests.swift; sourceTree = "<group>"; };
 		5DE37DBA064E01C5096F933D /* ReplayShuttle.usdz */ = {isa = PBXFileReference; lastKnownFileType = file.usdz; path = ReplayShuttle.usdz; sourceTree = "<group>"; };
 		660CD739560F06036BA774F8 /* ReplayHanedaT3.usdz */ = {isa = PBXFileReference; lastKnownFileType = file.usdz; path = ReplayHanedaT3.usdz; sourceTree = "<group>"; };
 		69EFAEA6D6A322BD89886D57 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
@@ -311,6 +313,7 @@
 			isa = PBXGroup;
 			children = (
 				B236BD847C0EBAB4E5B5CB6D /* AirBorderUITests.swift */,
+				5B312D05D45A6531A0B0CC4D /* IndoorReplayIntegrationTests.swift */,
 			);
 			path = AirportXRCompanionUITests;
 			sourceTree = "<group>";
@@ -508,6 +511,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8E4308EA4FC86F821CF146C8 /* AirBorderUITests.swift in Sources */,
+				8A2F9B01B941D3E7F29F31B0 /* IndoorReplayIntegrationTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

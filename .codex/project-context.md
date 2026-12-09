@@ -9,6 +9,30 @@ An audit of the older `airborder-wayfinding-followups` folder found its substant
 Current local verification: 81 native unit tests, all five focused driver-backed UI regressions and 32 independent Python tests passed. The new Finish/Skip UI test initially queried a Plan row on Flight; its assertion now checks the exact Flight timeline identifier and passed on rerun without changing app code. The two pre-existing P1 findings are fixed: unavailable café waits suppress route deadlines, and completed/skipped visits persist and are excluded from remaining plans. Fresh hosted results must be checked against the new commit after push; previous green runs are not evidence for this revision.
 
 `Documentation/Handoffs/2026-11-30-evaluation-clarification.md` identifies the current Google Doc and includes a public text snapshot without private comment threads. `Report/main.tex` is older and is deliberately not overwritten. Immediate report priority: clarify participant tasks and custom-reference versus actual Flighty comparison before any shortening or final-format reorganization. This publication does not edit the Google Doc, post comments, fabricate study results or alter the report's substantive content.
+## November 13 — standalone indoor replay on the rebuilt iOS app
+
+Started from main `404ade3` after app PR #1 merged. The rebuilt Swift app had
+no consumer for the existing HTTP replay flag. Added a Debug Simulator-only
+loopback client for the scripted Haneda Gate 105 route, plus standalone driver
+HTTP checks and an XCUITest that asserts the live route card responds to replay
+and reset without manual advancement. iOS CI runs the two new layers separately
+while retaining the original unit and UI tests. The standalone checks (2/2)
+and the focused driver-to-app test (1/1, iPhone 18 Pro simulator, iOS 27.0,
+Xcode 27.1) passed locally. This covers scripted floor/landmark labels and their
+handoff, not physical tracking, Core Location injection, or a surveyed terminal.
+
+### November 14 PR #13 gate follow-up
+
+The approved gate row identifies the full gate and confirms arrival against that assignment's revision. An update that changes the gate away and back invalidates an old button action. A subsequent gate report uses the immediately preceding gate, replaces an alert already on screen, and rejects acknowledgments from the old card. When an arrival estimate crosses closure, the after-closure state takes priority and dismisses the superseded alert. Alerts capture the gate and deadline at presentation, and an obsolete Route action cannot override boarding assistance. Three regression cases failed with the respective defects restored in isolation and passed with the fix. The November source was built from a freshly generated Xcode project with Xcode 27.1. Added deterministic regression expectations to repository contribution and UI queue instructions, a regression-draft request in the authorized PR feedback relay, and replayable randomized gate sequences in the native unit suite.
+
+### November 13 native gate-change reproduction and repair
+
+On advisory review revision a03cd3b, a focused native XCTest run on iPhone 13 / iOS 27.0 passed 12 existing checks and reproduced one failure with three failed assertions. After confirming arrival at Gate 105 and receiving Gate 108A at 17:10, the store retained a complete checklist and its at-gate flag, so it produced the gate-change condition without the expected boarding-risk condition. Earlier steps retained their states. The original test and Xcode evidence are in /tmp/airborder-gate-regression.13HhV9.
+
+The local repair binds arrival confirmation to the full gate identifier, reopens the gate step and refreshes timing alerts after reassignment. Earlier checkpoints retain their state. Duplicate updates and reports without a gate preserve valid confirmation. A legacy gate checkmark with no saved identifier reopens on restore. The original regression and a new end-to-end simulator UI test both passed. The UI test saves arrival at 105, restarts the app to deliver the controlled 108A update, and checks the boarding warning, the countdown and the reopened tracker. The iPhone 13 / iOS 27.0 run passed 37 unit tests and five targeted UI tests without skips. Result bundle, screenshots and run log are in /tmp/airborder-gate-fixed.wx7jJm. The configured gpt-5.6 independent review could not run because the signed-in Codex account does not support it. Changes are local and unpushed.
+
+Based on the approved second Journey steps preview, the local native change gives the current row a Mark complete button, makes Skip this step available only at the current skippable checkpoint with a prompt to check with airport staff, and distinguishes a skipped checkpoint from a confirmed one with a dash and status. Undo restores the pending checkpoint. The iPhone 13 / iOS 27.0 run passed 34 unit tests and one tracker UI test. The independent ui_researcher source review found no blocking passenger-facing issues. Simulator screenshots, the review and the result bundle are in /tmp/airborder-tracker-fix.eBDpSC. Changes are local.
+
 
 ## November 17 airport-independent runtime refactor
 
