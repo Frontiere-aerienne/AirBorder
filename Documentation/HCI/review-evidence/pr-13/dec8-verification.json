@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-08",
+  "application_source_commit": "316a1508ecc6c090d7ea5793e1e7c9a6453a8a3c",
+  "unit_tests": 93,
+  "focused_simulator_ui_tests": 7,
+  "independent_python_tests": 35,
+  "feedback_relay_tests": 15,
+  "failures": 0,
+  "randomized_gate_seed": "6512435838863830491",
+  "device": "AirBorder clean PR 13 / iPhone 13 / iOS 27.0",
+  "xcode": "27.1",
+  "result_bundle": "Test-AirBorder-2026.12.08_23-19-37--0500.xcresult",
+  "scope": "Simulated driver and native app state/interaction; not physical airport-positioning validation."
+}

@@ -1,5 +1,11 @@
 # Project Context Ledger: AirportXRCompanion
 
+## December 8 — PR #13 reconciled with the current native app
+
+The approved tracker and gate-arrival controls are integrated with the Haneda/Marc native UI and current standalone driver. Gate actions capture the full code, provider revision and a reset generation. Alerts capture their record and assignment facts; old modal, banner, plan-route and gate-map actions cannot act on a later assignment. Reassignment reopens only the gate checkpoint, preserves prior checkpoints and restores boarding risk; arrival after closure takes priority and exposes assistance. Native full-screen gate alerts replace their snapshot in place while preserving the interrupted editor. Current Map/Camera, continuous movement and route preview remain intact. Latest #11 integration e550de0 and #22 CI fixes are included; the obsolete separate IndoorReplayQA consumer stays removed in favor of the floor-confirmed driver.
+
+Application source 316a150 passed 93 native unit tests and seven focused iPhone 13 / iOS 27.0 simulator UI tests with zero failures. The gate randomized replay used seed 6512435838863830491. Independent Python tests passed 35/35 and feedback relay tests 15/15. Actual captures and dec8-verification.json are in Documentation/HCI/review-evidence/pr-13; complete local logs are in Downloads/AirBorder PR13 Reconciliation Dec8. Earlier header-copy mismatches were corrected to preserve the current comma heading, without relaxing behavior assertions. Hosted checks on the new PR head remain to be verified; do not treat these local results as hosted CI success or merge main in this task.
+
 ## Current publication checkpoint — November 30, 2026
 
 This entry supersedes older current-status claims below. The publication branch is `feat/haneda-scene-and-walk-launcher` / PR #22; do not merge it in this task. The approved route preview uses a value-only viewing cursor with Play/Pause, Restart and Exit; it cannot write driver position, saved stops or checkpoint confirmations. It restores the latest actual position and closes on gate/path changes, unavailable position or leaving Camera. Device Hub detection fixes interactive launching on Xcode 27 while preserving the older Simulator path.
