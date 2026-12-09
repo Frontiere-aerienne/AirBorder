@@ -10,10 +10,11 @@ must not present study results.
 
 - ACM full-paper template, **double column** (`acmart` with `sigconf`).
 - **5–10 pages**, excluding the appendix and the references.
+- Check the required Evaluation Plan section in the body or the appendix. Apply the same evaluation criteria in either location.
 
 ## Citations (project rule, set by the authors)
 
-- The bibliography holds at most **3 authoritative peer-reviewed conference papers** (the anchor
+- The bibliography holds at most **7 authoritative peer-reviewed conference papers** (the anchor
   sources), plus the project's own materials that cannot be reproduced in full in the report:
   interview and survey records, evaluation instruments and verification records.
 - Appendix-only material is not cited.
