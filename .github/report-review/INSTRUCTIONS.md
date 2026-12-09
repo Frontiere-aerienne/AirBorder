@@ -72,6 +72,43 @@ quoting the evidence (section name or line). Focus on what keywords cannot show:
   needs outside evidence the anchors or project materials do not supply. Never add a citation.
 - **Communication style (5):** grammar, spelling, clarity and concision in the sections you read.
 
+## Editorial proposals after report changes
+
+Use the existing queue request for the merged report revision. Run both passes in
+Claude Code on the author’s machine. CI queues the request and performs deterministic
+checks. It requires no model credentials.
+
+First copyedit only the changed plain-prose body paragraphs. Preserve every claim,
+entity, number, qualifier, limitation, hypothesis and distinction between proposed
+and completed work. Keep paragraph order, LaTeX, citations and mathematics intact.
+When a change requires new evidence or a design decision, keep the original text and
+record the substantive suggestion separately.
+
+Then make a separate semantic pass comparing every original paragraph with its
+proposed wording. Approve the editorial patch only when each change preserves the
+meaning and improves clarity. Otherwise withhold the entire patch and explain why.
+This review decision is an advisory local artifact, never evidence of a new user study
+or an approval receipt for a pull request.
+
+Save temporary JSON with `head` set to the full reviewed SHA, `paragraphs` containing
+one `original` and `proposed` pair per eligible paragraph in its original order, and
+`review` containing boolean `approved` and a list of substantive `suggestions`.
+Eligible paragraphs are those returned by `candidates()` in the helper below. It
+excludes unchanged text, the author block, bibliography, appendix, mathematics and
+nested environments.
+
+Run `python3 Scripts/reporting/semantic_polish.py <base-sha> <head-sha> <proposal.json>
+<output.patch>` locally. The helper checks the reviewed revision, paragraph pairing,
+protected values and syntax before writing a patch and review JSON. It makes no model
+calls and changes no report file. Mention the reviewed SHA, patch location and any
+substantive suggestions in the queue response. When no local reviewer is available,
+leave the request queued. The report is published through its normal deterministic
+checks while the advisory review is pending.
+
+Rubric mode remains read-only. An author may apply an accepted patch in a follow-up
+report PR, compile and check the layout, and run the rubric and citation checks.
+Consistency-mode edits follow the report-sync procedure below.
+
 ## What you may change (consistency mode only)
 
 - Edit **only** files under `Report/`. Anything else you change is discarded.
