@@ -23,7 +23,7 @@ jobs:
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.report_only != 'true') }}
     # AirBorder uses Foundation Models, which requires Xcode 26.
     runs-on: macos-26
-    timeout-minutes: 35
+    timeout-minutes: 100
     env:
       DERIVED_DATA: ${{ github.workspace }}/build/DerivedData
     steps:
@@ -68,31 +68,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             test -only-testing:AirportXRCompanionTests
 
-      - name: UI tests
-        run: |
-          xcodebuild \
-            -project AirBorder.xcodeproj \
-            -scheme AirBorder \
-            -configuration Debug \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
-            -derivedDataPath "$DERIVED_DATA" \
-            CODE_SIGNING_ALLOWED=NO \
-            test -only-testing:AirportXRCompanionUITests -skip-testing:AirportXRCompanionUITests/IndoorReplayIntegrationTests
-
-      - name: Indoor replay and iOS simulator integration
-        run: |
-          python3 Scripts/test-with-indoor-driver.py xcodebuild \
-            -project AirBorder.xcodeproj \
-            -scheme AirBorder \
-            -configuration Debug \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
-            -derivedDataPath "$DERIVED_DATA" \
-            -parallel-testing-enabled NO \
-            CODE_SIGNING_ALLOWED=NO \
-            test -only-testing:AirportXRCompanionUITests/IndoorReplayIntegrationTests
-
-      - name: Terminal replay UI test
-        run: ./Scripts/run-terminal-replay-ui-tests.sh
+      - name: UI tests with terminal and airport drivers
+        run: python3 Scripts/test-with-indoor-driver.py ./Scripts/run-terminal-replay-ui-tests.sh -only-testing:AirportXRCompanionUITests
 
       - name: Upload test results
         if: always()
