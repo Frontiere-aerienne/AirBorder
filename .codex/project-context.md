@@ -47,6 +47,15 @@ This work is based on the separate runtime LLM-removal change. Test alternate ai
 In the removal branch based on main `912fbde`, the Worker no longer exposes the former explanation endpoint or contacts the former grounded official-link discovery service. Both Worker configurations omit the inference binding. Sherpa/Timatic resolution, auth and rate limiting are unchanged. Entry fallback still expires immediately, returns bundled official links where available, and never authorizes landside travel. Native and browser planning, on-device OCR, and opt-in Cloud Vision text detection are unchanged.
 
 Verified locally: backend syntax check and 36 backend tests; both Worker deployment dry runs bundle successfully and list no inference binding. No production deployment. The only `Web/` change is Worker configuration; the owner label remains necessary for the frozen-web check. Historical reports retain earlier prototype evidence.
+## November 13 — advisory report review scoring
+
+The Claude Code review contract now requires evidence, an advisory point
+award, and specific corrective feedback for every deduction. The formatter
+reads the point limits from the course rubric, computes the total, and marks
+inaccessible evidence as unassessed rather than treating it as zero. The
+report-review queue links to these instructions; deterministic CI and merge
+requirements are unchanged. Five formatter tests passed locally. A real
+Claude Code review on the new contract remains to be observed.
 
 ## Current handoff — HCI review and merge protection
 
