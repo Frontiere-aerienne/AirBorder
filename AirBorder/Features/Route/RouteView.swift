@@ -39,6 +39,7 @@ struct RouteStep: Equatable {
     let remainingDetail: String
     /// Where this step starts on the route map: an index into the map route's points.
     var position: CGFloat = 0
+    var stopID: PlaceID?
 }
 
 /// Route steps for each route choice, generated from the walk drawn on the Terminal 3 map:
@@ -111,7 +112,7 @@ enum RouteSteps {
                 let text = timed.timingAvailable ? "Stop at \(stop.name), leave by \(leave)" : "Stop at \(stop.name)"
                 steps.append(RouteStep(distance: "Stop \(steps.filter { $0.turn == .stop }.count + 1)", text: text,
                                        turn: .stop, remaining: timed.timingAvailable ? "Leave by \(leave)" : "Wait unavailable", remainingDetail: "\(minutes(i)) min walk left",
-                                       position: CGFloat(i)))
+                                       position: CGFloat(i), stopID: stop.id))
             }
             if stopAt[i]?.id.requiresLift == true {
                 group = [i]
@@ -663,8 +664,7 @@ struct RouteView: View {
         let index = min(max(store.routeStep, 1), steps.count) - 1
         return RouteMap(stops: RouteSteps.stopsInOrder(store), gate: store.gate, choice: store.routeChoice, position: steps[index].position) { id in
             // Tapping a stop on the map jumps to that stop's step.
-            guard let name = store.plan.stops.first(where: { $0.id == id })?.name,
-                  let target = steps.firstIndex(where: { $0.turn == .stop && $0.text.hasPrefix("Stop at \(name),") }) else { return }
+            guard let target = steps.firstIndex(where: { $0.stopID == id }) else { return }
             Haptics.tick()
             withAnimation(.abOut) { store.routeStep = target + 1 }
         }
