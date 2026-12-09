@@ -117,7 +117,10 @@ final class JourneyStore: ObservableObject {
     /// Alerts the traveller has been shown, keyed by kind.
     @Published private(set) var alerts: [AlertKind: AlertRecord] { didSet { persist() } }
     /// Set when a new alert should open the Alerts screen.
-    @Published var alertToPresent: AlertKind?
+    @Published var alertToPresent: AlertPresentation?
+    /// Invalidates old rendered actions across a reset or itinerary change, even
+    /// when a new flight happens to reuse the same numeric provider revision.
+    private var gateActionGeneration = UUID()
 
     /// Seeded queue report for Curacion Cafe in the sample journey: the wait is now about 18 min.
     @Published private var driverCafeWait: Int?
@@ -161,6 +164,12 @@ final class JourneyStore: ObservableObject {
         feed = saved?.feed
         alerts = saved?.alerts ?? [:]
         routeChoice = (saved?.stepFreeRoutes ?? false) ? .stepFree : .direct
+        var restoredChecklist = checklist
+        restoredChecklist.reconcileGate(gate)
+        if restoredChecklist != checklist {
+            checklist = restoredChecklist
+            clearGateTimingAlerts()
+        }
         refreshSuggestion()
     }
 
@@ -183,6 +192,18 @@ final class JourneyStore: ObservableObject {
 
     var gateAssignmentRevision: Int { feed?.assignmentRevision ?? 0 }
 
+    struct GateAssignment: Hashable {
+        let code: String
+        let revision: Int
+        let generation: UUID
+    }
+
+    var gateAssignment: GateAssignment {
+        GateAssignment(code: gate, revision: gateAssignmentRevision, generation: gateActionGeneration)
+    }
+
+    var previousGate: String { feed?.previousGate ?? outbound.departureGate }
+
     var conditionInputs: ConditionInputs {
         let schedule = schedule
         // A direct walk still provides a return deadline when the selected stops have unknown timing.
@@ -196,7 +217,7 @@ final class JourneyStore: ObservableObject {
             gateCloses: outbound.gateCloses,
             walkToGate: gateWalkMinutes,
             leaveBy: leave,
-            atGate: checklist.steps.first { $0.id == "gate" }?.state == .confirmed,
+            atGate: checklist.confirmedGate == gate,
             departsFromAnotherAirport: isAirportTransfer
         )
     }
@@ -216,6 +237,17 @@ final class JourneyStore: ObservableObject {
     }
 
     var hasTimingSituation: Bool { timingCondition != nil }
+
+    func canOpenPlanRoute(for assignment: GateAssignment) -> Bool {
+        assignment == gateAssignment && !isAirportTransfer && !hasTimingSituation && !gateHasClosed
+    }
+
+    private var gateHasClosed: Bool { outbound.gateCloses.map { now >= $0 } ?? false }
+
+    private var isAfterClosure: Bool {
+        if case .arrivesAfterClosure = primaryCondition { return true }
+        return false
+    }
 
     /// "Boarding soon" from 30 minutes before boarding.
     var flightStatus: String { now >= SampleJourney.boarding - 30 ? "Boarding soon" : outbound.status }
@@ -245,7 +277,11 @@ final class JourneyStore: ObservableObject {
         alerts.removeValue(forKey: .boardingAtRisk)
         feed = update
         refreshAlerts()
-        alertToPresent = .gateChange
+    }
+
+    private func clearGateTimingAlerts() {
+        alerts.removeValue(forKey: .returnNow)
+        alerts.removeValue(forKey: .boardingAtRisk)
     }
 
     /// The sample journey's gate update: Gate 108A, reported a short while after the app opens.
@@ -260,18 +296,37 @@ final class JourneyStore: ObservableObject {
 
     /// Records alerts for situations that just began and asks to show the most urgent new one.
     func refreshAlerts() {
-        var newest: AlertKind?
-        for condition in conditions.reversed() {
+        let active = conditions
+        var newest: AlertPresentation?
+        for condition in active.reversed() {
             guard let kind = condition.alertKind, alerts[kind] == nil else { continue }
             let issued = kind == .gateChange ? (feed?.receivedAt ?? now) : now
             alerts[kind] = AlertRecord(issuedAt: issued)
-            newest = kind
+            newest = alertPresentation(for: kind)
         }
-        if let newest { alertToPresent = newest }
+        if case .arrivesAfterClosure = active.first {
+            alertToPresent = nil
+        } else if let newest {
+            alertToPresent = newest
+        }
     }
 
-    func alertSeen(_ kind: AlertKind) {
-        guard var record = alerts[kind], record.firstSeen == nil else { return }
+    func alertPresentation(for kind: AlertKind) -> AlertPresentation? {
+        alerts[kind].map {
+            AlertPresentation(kind: kind, recordID: $0.id, gate: gate, previousGate: previousGate,
+                              issuedAt: $0.issuedAt, closes: outbound.gateCloses, flightDate: outbound.date)
+        }
+    }
+
+    func isCurrent(_ presentation: AlertPresentation) -> Bool {
+        alertPresentation(for: presentation.kind) == presentation &&
+            conditions.contains { $0.alertKind == presentation.kind } &&
+            !gateHasClosed && !isAfterClosure
+    }
+
+    func alertSeen(_ presentation: AlertPresentation) {
+        let kind = presentation.kind
+        guard isCurrent(presentation), var record = alerts[kind], record.firstSeen == nil else { return }
         record.firstSeen = Date()
         alerts[kind] = record
     }
@@ -279,6 +334,13 @@ final class JourneyStore: ObservableObject {
     /// "Heading to the gate": the traveller acted on the alert.
     func acknowledge(_ kind: AlertKind) {
         alerts[kind]?.acknowledged = true
+    }
+
+    @discardableResult
+    func acknowledge(_ presentation: AlertPresentation) -> Bool {
+        guard isCurrent(presentation) else { return false }
+        acknowledge(presentation.kind)
+        return true
     }
 
     // MARK: Walking
@@ -598,9 +660,9 @@ final class JourneyStore: ObservableObject {
 
     // MARK: Journey steps
 
-    func confirmStep(_ id: String, assignmentRevision: Int? = nil) {
-        guard id != "gate" || assignmentRevision == gateAssignmentRevision else { return }
-        checklist.confirm(id)
+    func confirmStep(_ id: String, displayedGate: GateAssignment? = nil) {
+        guard id != "gate" || displayedGate == gateAssignment else { return }
+        checklist.confirm(id, departureGate: displayedGate?.code)
         refreshAlerts()
     }
     func skipStep(_ id: String) { checklist.skip(id) }
@@ -609,6 +671,7 @@ final class JourneyStore: ObservableObject {
     // MARK: Preferences
 
     func resetPreferences() {
+        gateActionGeneration = UUID()
         stepFreeRoutes = false
         baggagePreference = .taggedThrough
         plan = Plan()
@@ -629,6 +692,7 @@ final class JourneyStore: ObservableObject {
         let changedAirport = (flightDraft.number == "NH 6") != isAirportTransfer
         tripFlight = flightDraft
         if changedAirport {
+            gateActionGeneration = UUID()
             checklist = isAirportTransfer ? .narita : .haneda
             feed = nil
             alerts = [:]

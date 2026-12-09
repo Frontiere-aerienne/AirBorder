@@ -13,13 +13,28 @@ enum Destination: Hashable {
     case choosePDF, importWallet, connectGmail, connectCalendar, reviewImported(ParsedTicket), flightUpdated, reviewFlight
     case connectedAccounts, healthPermission, removeHealth, airportWalking, previousTrips, savedFlights
     case language, about, help, editProfile, tutorial
-    case alerts(AlertKind)
+    case alerts(AlertPresentation)
+
+    static func presentingAlert(_ alert: AlertPresentation, on path: [Self]) -> [Self] {
+        withoutActiveAlert(in: path) + [.alerts(alert)]
+    }
+
+    static func withoutActiveAlert(in path: [Self]) -> [Self] {
+        if case .alerts = path.last { return Array(path.dropLast()) }
+        return path
+    }
+
+    static func showingArrivalAfterClosure(on path: [Self]) -> [Self] {
+        if case .alerts = path.last { return [] }
+        return path
+    }
 }
 
 struct RootView: View {
     @EnvironmentObject private var store: JourneyStore
     @State private var paths: [AppTab: [Destination]] = [:]
     @State private var showsGateAlert = false
+    @State private var gateAlert: AlertPresentation?
     private var hasModalOverlay: Bool { store.asksForCamera }
 
     var body: some View {
@@ -73,13 +88,17 @@ struct RootView: View {
             paths[store.tab] = path
         })
         .onChange(of: store.alertToPresent) { presentAlert() }
+        .onChange(of: store.primaryCondition) { dismissSupersededAlert() }
         .onChange(of: store.gateMapRequest) { paths[.route] = [] }
         .onAppear { presentAlert() }
         .onChange(of: store.onboardingSeen) { presentAlert() }
         .fullScreenCover(isPresented: $showsGateAlert) {
-            GateChangeAlert { closeGateAlert() }
-                .environmentObject(store)
-                .presentationBackground(.clear)
+            if let alert = gateAlert {
+                GateChangeAlert(presentation: alert) { closeGateAlert(ifCurrent: alert) }
+                    .id(alert)
+                    .environmentObject(store)
+                    .presentationBackground(.clear)
+            }
         }
         .fullScreenCover(isPresented: Binding(get: { !store.onboardingSeen }, set: { _ in })) {
             OnboardingFlow(startAt: 0) {
@@ -91,19 +110,34 @@ struct RootView: View {
 
     /// A gate change shows the Figma alert over the current screen; other alerts open the Alerts screen on Flight.
     private func presentAlert() {
-        guard let kind = store.alertToPresent, store.onboardingSeen else { return }
+        guard let alert = store.alertToPresent, store.onboardingSeen else { return }
         store.alertToPresent = nil
-        if kind == .gateChange {
+        guard store.isCurrent(alert) else { return }
+        if alert.kind == .gateChange {
+            gateAlert = alert
             setGateAlert(true)
             return
         }
+        gateAlert = nil
+        setGateAlert(false)
         store.tab = .flight
-        if paths[.flight]?.last != .alerts(kind) {
-            paths[.flight, default: []].append(.alerts(kind))
-        }
+        paths[.flight] = Destination.presentingAlert(alert, on: paths[.flight, default: []])
     }
 
-    private func closeGateAlert() { setGateAlert(false) }
+    private func closeGateAlert(ifCurrent alert: AlertPresentation) {
+        guard gateAlert == alert else { return }
+        gateAlert = nil
+        setGateAlert(false)
+    }
+
+    private func dismissSupersededAlert() {
+        guard case .arrivesAfterClosure = store.primaryCondition else { return }
+        let wasShowingGate = showsGateAlert
+        gateAlert = nil
+        setGateAlert(false)
+        paths[.flight] = Destination.showingArrivalAfterClosure(on: paths[.flight, default: []])
+        if wasShowingGate { store.tab = .flight }
+    }
 
     private func setGateAlert(_ isPresented: Bool) {
         // The alert retains its own short transition within the native modal presentation.
@@ -193,7 +227,7 @@ struct RootView: View {
         case .help: AboutView()
         case .editProfile: EditProfileView()
         case .tutorial: TutorialReplay()
-        case let .alerts(kind): AlertsView(kind: kind)
+        case let .alerts(alert): AlertsView(presentation: alert).id(alert)
         }
     }
 }

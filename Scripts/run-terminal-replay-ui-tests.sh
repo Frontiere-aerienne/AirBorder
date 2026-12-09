@@ -93,6 +93,7 @@ if (( $# == 0 )); then
   set -- -only-testing:AirportXRCompanionTests
   for test_name in \
     testHanedaWalkLauncherOpensTheDriverRoute \
+    testNativeGateAlertReplacesItsSnapshotBeforeOpeningTheLatestRoute \
     testRoutePreviewPlaysPausesRestartsAndExitsWithoutAdvancingJourney \
     testRoutePreviewReturnsToLatestRealPositionAndClosesOnGateChange \
     testTerminalReplayHoldsAtTheLastConfirmedFloorThenContinuesOnConfirmedFourFloor \
