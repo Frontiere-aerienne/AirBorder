@@ -447,16 +447,16 @@ final class JourneyStore: ObservableObject {
             guard !plan.stops[index].isPending else { return }
             // Explicitly choosing this venue again starts a new visit; the driver
             // cannot turn a completed visit back into a pending stop.
-            clearUndo()
             var revisit = stop
             revisit.resolution = nil
             plan.stops[index] = revisit
-            plan.stops.sort { StopTimes.arrive($0) < StopTimes.arrive($1) }
-            refreshPlanGuidance()
-            return
+        } else {
+            plan.stops.append(stop)
         }
         clearUndo()
-        plan.stops.append(stop)
+        if stop.id == cafeQueueUpdate.stopID {
+            queueUpdateHandled = stop.waitMinutes == cafeQueueUpdate.waitMinutes
+        }
         plan.stops.sort { StopTimes.arrive($0) < StopTimes.arrive($1) }
         refreshPlanGuidance()
     }

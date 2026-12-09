@@ -34,7 +34,6 @@
 		6B303D7D228CBEF65E4C0572 /* WalkingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5DDEF82303233576B3C6A2B /* WalkingViews.swift */; };
 		6E207D64CAC27AFD177706A1 /* RouteVoiceConversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C66C60EC87DF6DC7DCA99BE /* RouteVoiceConversation.swift */; };
 		6EE78EB791D865C045BB0092 /* InfoSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 998FBF528BDDFFD99A97AC4F /* InfoSheet.swift */; };
-		704D6A07F62CDA33085084D2 /* IndoorReplayQA.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBC45FA2F008553CEFF1B815 /* IndoorReplayQA.swift */; };
 		73BA941E46BFD35D6717AA55 /* ImportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A073F11675156DF67200492F /* ImportViews.swift */; };
 		777AE13CF1A8641BD2E328C1 /* FlightView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 257AD23015436307CB73F8DD /* FlightView.swift */; };
 		7AA0EED91EFF970BFF22FD74 /* Journey.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB268ECE71E817D7A889B470 /* Journey.swift */; };
@@ -127,7 +126,6 @@
 		BF1C49F70E935C66E48A524C /* AirBorderApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirBorderApp.swift; sourceTree = "<group>"; };
 		C6497B0C5E41BEFC830825CD /* AirportProviderReplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirportProviderReplay.swift; sourceTree = "<group>"; };
 		CA44710E401393BF38EC76EE /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
-		CBC45FA2F008553CEFF1B815 /* IndoorReplayQA.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IndoorReplayQA.swift; sourceTree = "<group>"; };
 		D1527CA8422A99977E427163 /* JourneyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JourneyStore.swift; sourceTree = "<group>"; };
 		D35D0E684FB8E26A6D99380E /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		D4E81BC9E8F43B87E350C1EC /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
@@ -229,7 +227,6 @@
 			isa = PBXGroup;
 			children = (
 				C6497B0C5E41BEFC830825CD /* AirportProviderReplay.swift */,
-				CBC45FA2F008553CEFF1B815 /* IndoorReplayQA.swift */,
 				DB268ECE71E817D7A889B470 /* Journey.swift */,
 				F0041E6B70C05EDC05BF9D79 /* JourneyChecklist.swift */,
 				FC5E53A713576E960CFDBDF0 /* JourneyConditions.swift */,
@@ -468,7 +465,6 @@
 				777AE13CF1A8641BD2E328C1 /* FlightView.swift in Sources */,
 				A62B1AD3FCED51D1D88A0F4B /* HanedaReplayScenes.swift in Sources */,
 				73BA941E46BFD35D6717AA55 /* ImportViews.swift in Sources */,
-				704D6A07F62CDA33085084D2 /* IndoorReplayQA.swift in Sources */,
 				6EE78EB791D865C045BB0092 /* InfoSheet.swift in Sources */,
 				E9201C084AEAE6BB2CF79F63 /* InfoViews.swift in Sources */,
 				7AA0EED91EFF970BFF22FD74 /* Journey.swift in Sources */,
