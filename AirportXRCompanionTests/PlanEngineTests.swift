@@ -2,6 +2,7 @@
 
 @testable import AirBorder
 import RealityKit
+import SwiftUI
 import XCTest
 
 // PROCEDURAL: Seeded gate events reproduce the same randomized sequence.
@@ -16,6 +17,33 @@ private struct GateTestRandom: RandomNumberGenerator {
         value = (value ^ (value >> 30)) &* 0xBF58476D1CE4E5B9
         value = (value ^ (value >> 27)) &* 0x94D049BB133111EB
         return value ^ (value >> 31)
+    }
+}
+
+@MainActor
+final class VoiceSceneTests: XCTestCase {
+    func testPermissionSheetPreservesPreparationAndBackgroundCancelsIt() async {
+        let voice = RouteVoiceSession()
+        voice.start { .init(gate: "105", instruction: "Turn left") }
+        XCTAssertEqual(voice.state, .preparing)
+        voice.sceneChanged(to: .inactive)
+        XCTAssertEqual(voice.state, .preparing, "A system permission sheet can temporarily deactivate the scene")
+        voice.sceneChanged(to: .background)
+        XCTAssertEqual(voice.state, .idle)
+        voice.sceneChanged(to: .active)
+        await Task.yield()
+        XCTAssertEqual(voice.state, .idle, "Returning from the background requires a new Talk action")
+    }
+
+    func testTalkCannotStartAwayFromTheActiveScene() {
+        let voice = RouteVoiceSession()
+        for phase in [ScenePhase.inactive, .background] {
+            voice.sceneChanged(to: phase)
+            voice.start { .init(gate: "105", instruction: "Turn left") }
+            XCTAssertEqual(voice.state, .idle)
+            voice.sceneChanged(to: .active)
+            XCTAssertEqual(voice.state, .idle)
+        }
     }
 }
 

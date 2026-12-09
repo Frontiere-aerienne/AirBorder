@@ -17,6 +17,8 @@ final class RouteVoiceSession: NSObject, ObservableObject, AVSpeechSynthesizerDe
     private var sessionActive = false
     private var hasTap = false
     private var generation = UUID()
+    private var scenePhase: ScenePhase = .active
+    private var authorizedStart: UUID?
     private var endOfPhrase: Task<Void, Never>?
     private var idleTimeout: Task<Void, Never>?
     private var lastPhrase = ""
@@ -31,7 +33,7 @@ final class RouteVoiceSession: NSObject, ObservableObject, AVSpeechSynthesizerDe
     var isActive: Bool { state == .preparing || state == .listening || state == .speaking }
 
     func start(guidance: @escaping () -> RouteVoiceConversation.Guidance) {
-        guard !isActive else { return }
+        guard !isActive, scenePhase == .active else { return }
         generation = UUID()
         let token = generation
         self.guidance = guidance
@@ -43,8 +45,11 @@ final class RouteVoiceSession: NSObject, ObservableObject, AVSpeechSynthesizerDe
         Task {
             guard token == generation else { return }
             #if DEBUG && targetEnvironment(simulator)
-            if simulatorSpeech != nil {
-                listen()
+            if let simulatorSpeech {
+                if simulatorSpeech.needsMicrophone {
+                    guard await microphoneAllowed(token: token) else { return }
+                }
+                startWhenActive(token: token)
                 return
             }
             #endif
@@ -60,16 +65,46 @@ final class RouteVoiceSession: NSObject, ObservableObject, AVSpeechSynthesizerDe
                 fail("Allow speech access in Settings to talk.", token: token)
                 return
             }
-            guard await AVAudioApplication.requestRecordPermission() else {
-                fail("Allow microphone access in Settings to talk.", token: token)
-                return
-            }
-            guard token == generation else { return }
+            guard await microphoneAllowed(token: token) else { return }
+            startWhenActive(token: token)
+        }
+    }
+
+    private func microphoneAllowed(token: UUID) async -> Bool {
+        let allowed = await AVAudioApplication.requestRecordPermission()
+        guard token == generation else { return false }
+        if !allowed { fail("Allow microphone access in Settings to talk.", token: token) }
+        return allowed
+    }
+
+    private func startWhenActive(token: UUID) {
+        guard token == generation, state == .preparing else { return }
+        if scenePhase == .active {
+            authorizedStart = nil
             listen()
+        } else if scenePhase == .inactive {
+            // A permission callback may arrive before its sheet dismisses.
+            authorizedStart = token
+        }
+    }
+
+    func sceneChanged(to phase: ScenePhase) {
+        scenePhase = phase
+        switch phase {
+        case .active:
+            if let authorizedStart { startWhenActive(token: authorizedStart) }
+        case .inactive:
+            // Keep the pending permission request; active audio still stops immediately.
+            if state == .listening || state == .speaking || sessionActive { stop() }
+        case .background:
+            stop()
+        @unknown default:
+            stop()
         }
     }
 
     func stop() {
+        authorizedStart = nil
         generation = UUID()
         state = .idle
         closeMicrophone()
@@ -149,17 +184,16 @@ final class RouteVoiceSession: NSObject, ObservableObject, AVSpeechSynthesizerDe
     private func listenOnSimulator(using input: SimulatorRouteSpeech, token: UUID) {
         // Once the recording ends, the Mac returns text. The answer still uses the app's
         // current gate and instruction, exactly as it does with the iPhone's recognizer.
+        do {
+            if input.needsMicrophone { try activateAudio() }
+        } catch {
+            fail("Voice is unavailable on this device.", token: token)
+            return
+        }
+        state = .listening
         listenTask = Task {
+            guard generation == token, scenePhase == .active else { return }
             do {
-                if input.needsMicrophone {
-                    guard await AVAudioApplication.requestRecordPermission() else {
-                        fail("Allow microphone access in Settings to talk.", token: token)
-                        return
-                    }
-                    guard generation == token else { return }
-                    try activateAudio()
-                }
-                state = .listening
                 let phrase = try await input.listen().trimmingCharacters(in: .whitespacesAndNewlines)
                 if phrase.isEmpty { fail("Couldn’t hear you. Tap Talk to try again.", token: token) }
                 else { reply(to: phrase, token: token) }

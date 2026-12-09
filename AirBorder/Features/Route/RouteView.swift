@@ -351,7 +351,8 @@ struct RouteView: View {
             }
             .onChange(of: showsMapInfo) { if showsMapInfo { voice.stop() } }
             .onChange(of: scenePhase) {
-                if scenePhase != .active { voice.stop(); routePreview = nil }
+                voice.sceneChanged(to: scenePhase)
+                if scenePhase != .active { routePreview = nil }
             }
     }
 
