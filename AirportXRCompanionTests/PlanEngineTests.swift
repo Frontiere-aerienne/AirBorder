@@ -827,7 +827,7 @@ final class JourneyStoreTests: XCTestCase {
             store.resolveStop(.cafe, as: resolution)
             store.add(.cafe)
             XCTAssertEqual(store.schedule?.stops.first?.stop.waitMinutes, 18)
-            XCTAssertEqual(store.schedule.arriveAtGate.description, "17:15")
+            XCTAssertEqual(store.schedule?.arriveAtGate.description, "17:15")
             XCTAssertNotNil(store.suggestion)
         }
     }
