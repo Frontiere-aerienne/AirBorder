@@ -86,7 +86,9 @@ def main():
         # A booted device does not need another boot command.
         if not device or device.get("state") != "Booted":
             command("boot", udid, timeout=60)
-        command("bootstatus", udid, "-b", timeout=180)
+        # A cold hosted boot continues if the waiting client times out.
+        # Reattach to the same device instead of creating a fresh simulator.
+        command("bootstatus", udid, "-b", timeout=240, attempts=2)
         with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
             output.write(f"SIMULATOR_UDID={udid}\n")
         print(f"Simulator ready: {udid}", flush=True)
