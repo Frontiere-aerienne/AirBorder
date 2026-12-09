@@ -1,10 +1,67 @@
 # Project Context Ledger: AirportXRCompanion
 
+## December 8 — PR #13 reconciled with the current native app
+
+The approved tracker and gate-arrival controls are integrated with the Haneda/Marc native UI and current standalone driver. Gate actions capture the full code, provider revision and a reset generation. Alerts capture their record and assignment facts; old modal, banner, plan-route and gate-map actions cannot act on a later assignment. Reassignment reopens only the gate checkpoint, preserves prior checkpoints and restores boarding risk; arrival after closure takes priority and exposes assistance. Native full-screen gate alerts replace their snapshot in place while preserving the interrupted editor. Current Map/Camera, continuous movement and route preview remain intact. Latest #11 integration e550de0 and #22 CI fixes are included; the obsolete separate IndoorReplayQA consumer stays removed in favor of the floor-confirmed driver.
+
+Application source 316a150 passed 93 native unit tests and seven focused iPhone 13 / iOS 27.0 simulator UI tests with zero failures. The gate randomized replay used seed 6512435838863830491. Independent Python tests passed 35/35 and feedback relay tests 15/15. Actual captures and dec8-verification.json are in Documentation/HCI/review-evidence/pr-13; complete local logs are in Downloads/AirBorder PR13 Reconciliation Dec8. Earlier header-copy mismatches were corrected to preserve the current comma heading, without relaxing behavior assertions. Hosted checks on the new PR head remain to be verified; do not treat these local results as hosted CI success or merge main in this task.
+
+## Current publication checkpoint — November 30, 2026
+
+This entry supersedes older current-status claims below. The publication branch is `feat/haneda-scene-and-walk-launcher` / PR #22; do not merge it in this task. The approved route preview uses a value-only viewing cursor with Play/Pause, Restart and Exit; it cannot write driver position, saved stops or checkpoint confirmations. It restores the latest actual position and closes on gate/path changes, unavailable position or leaving Camera. Device Hub detection fixes interactive launching on Xcode 27 while preserving the older Simulator path.
+
+An audit of the older `airborder-wayfinding-followups` folder found its substantive app and driver changes covered by this branch except the `TERMINAL_REPLAY_ROUTE` launch selector. That option is restored with a hermetic shell-launch regression for all four routes and invalid input. The older dated ledger is preserved locally in the Downloads handoff; private agent settings are not part of publication.
+
+Current local verification: 81 native unit tests, all five focused driver-backed UI regressions and 32 independent Python tests passed. The new Finish/Skip UI test initially queried a Plan row on Flight; its assertion now checks the exact Flight timeline identifier and passed on rerun without changing app code. The two pre-existing P1 findings are fixed: unavailable café waits suppress route deadlines, and completed/skipped visits persist and are excluded from remaining plans. Fresh hosted results must be checked against the new commit after push; previous green runs are not evidence for this revision.
+
+`Documentation/Handoffs/2026-11-30-evaluation-clarification.md` identifies the current Google Doc and includes a public text snapshot without private comment threads. `Report/main.tex` is older and is deliberately not overwritten. Immediate report priority: clarify participant tasks and custom-reference versus actual Flighty comparison before any shortening or final-format reorganization. This publication does not edit the Google Doc, post comments, fabricate study results or alter the report's substantive content.
+## November 13 — standalone indoor replay on the rebuilt iOS app
+
+Started from main `404ade3` after app PR #1 merged. The rebuilt Swift app had
+no consumer for the existing HTTP replay flag. Added a Debug Simulator-only
+loopback client for the scripted Haneda Gate 105 route, plus standalone driver
+HTTP checks and an XCUITest that asserts the live route card responds to replay
+and reset without manual advancement. iOS CI runs the two new layers separately
+while retaining the original unit and UI tests. The standalone checks (2/2)
+and the focused driver-to-app test (1/1, iPhone 18 Pro simulator, iOS 27.0,
+Xcode 27.1) passed locally. This covers scripted floor/landmark labels and their
+handoff, not physical tracking, Core Location injection, or a surveyed terminal.
+
+### November 14 PR #13 gate follow-up
+
+The approved gate row identifies the full gate and confirms arrival against that assignment's revision. An update that changes the gate away and back invalidates an old button action. A subsequent gate report uses the immediately preceding gate, replaces an alert already on screen, and rejects acknowledgments from the old card. When an arrival estimate crosses closure, the after-closure state takes priority and dismisses the superseded alert. Alerts capture the gate and deadline at presentation, and an obsolete Route action cannot override boarding assistance. Three regression cases failed with the respective defects restored in isolation and passed with the fix. The November source was built from a freshly generated Xcode project with Xcode 27.1. Added deterministic regression expectations to repository contribution and UI queue instructions, a regression-draft request in the authorized PR feedback relay, and replayable randomized gate sequences in the native unit suite.
+
+### November 13 native gate-change reproduction and repair
+
+On advisory review revision a03cd3b, a focused native XCTest run on iPhone 13 / iOS 27.0 passed 12 existing checks and reproduced one failure with three failed assertions. After confirming arrival at Gate 105 and receiving Gate 108A at 17:10, the store retained a complete checklist and its at-gate flag, so it produced the gate-change condition without the expected boarding-risk condition. Earlier steps retained their states. The original test and Xcode evidence are in /tmp/airborder-gate-regression.13HhV9.
+
+The local repair binds arrival confirmation to the full gate identifier, reopens the gate step and refreshes timing alerts after reassignment. Earlier checkpoints retain their state. Duplicate updates and reports without a gate preserve valid confirmation. A legacy gate checkmark with no saved identifier reopens on restore. The original regression and a new end-to-end simulator UI test both passed. The UI test saves arrival at 105, restarts the app to deliver the controlled 108A update, and checks the boarding warning, the countdown and the reopened tracker. The iPhone 13 / iOS 27.0 run passed 37 unit tests and five targeted UI tests without skips. Result bundle, screenshots and run log are in /tmp/airborder-gate-fixed.wx7jJm. The configured gpt-5.6 independent review could not run because the signed-in Codex account does not support it. Changes are local and unpushed.
+
+Based on the approved second Journey steps preview, the local native change gives the current row a Mark complete button, makes Skip this step available only at the current skippable checkpoint with a prompt to check with airport staff, and distinguishes a skipped checkpoint from a confirmed one with a dash and status. Undo restores the pending checkpoint. The iPhone 13 / iOS 27.0 run passed 34 unit tests and one tracker UI test. The independent ui_researcher source review found no blocking passenger-facing issues. Simulator screenshots, the review and the result bundle are in /tmp/airborder-tracker-fix.eBDpSC. Changes are local.
+
+
+## November 17 airport-independent runtime refactor
+
+Preserve the Haneda/Narita itineraries and their values as explicit synthetic evaluation data. Derive the active connection from its own legs, with airport-keyed facility coverage and scoped timing/route inputs. No direction, time, queue observation or official facility data should be silently inherited from a different itinerary. An airport without a directory or a journey without route coverage must remain explicitly unsupported. Historical report files and sample data should not be rewritten as live coverage.
+
+Verification on the proposed change: 38 Worker tests; 46 browser-engine, rendering-smoke and API tests; both Worker packaging dry runs; no syntax errors in the 24 edited Swift files under static parsing. Real Chromium and the native iOS build/simulator were not verified locally; hosted checks remain required.
+
+This work is based on the separate runtime LLM-removal change. Test alternate airport inputs as well as the existing demonstration; distinguish Linux checks from hosted iOS verification and from field validation. No production deployment or bypass of the frozen Web review gate is part of this change.
+
 ## November 17 runtime LLM removal
 
 In the removal branch based on main `912fbde`, the Worker no longer exposes the former explanation endpoint or contacts the former grounded official-link discovery service. Both Worker configurations omit the inference binding. Sherpa/Timatic resolution, auth and rate limiting are unchanged. Entry fallback still expires immediately, returns bundled official links where available, and never authorizes landside travel. Native and browser planning, on-device OCR, and opt-in Cloud Vision text detection are unchanged.
 
 Verified locally: backend syntax check and 36 backend tests; both Worker deployment dry runs bundle successfully and list no inference binding. No production deployment. The only `Web/` change is Worker configuration; the owner label remains necessary for the frozen-web check. Historical reports retain earlier prototype evidence.
+## November 13 — advisory report review scoring
+
+The Claude Code review contract now requires evidence, an advisory point
+award, and specific corrective feedback for every deduction. The formatter
+reads the point limits from the course rubric, computes the total, and marks
+inaccessible evidence as unassessed rather than treating it as zero. The
+report-review queue links to these instructions; deterministic CI and merge
+requirements are unchanged. Five formatter tests passed locally. A real
+Claude Code review on the new contract remains to be observed.
 
 ## Current handoff — HCI review and merge protection
 
@@ -239,3 +296,6 @@ Restore at least 5 GiB free disk, then build and test the richer RouteManeuverBu
 
 1. After disk space is restored, rebuild, run the new maneuver/Core Location unit cases, launch ar-corelocation beside the independent driver, and rerun focused AR/walkthrough UI tests before the full UI suite. Done when: Current source builds; Apple Simulator delivers route movement through CLLocationManager; left/right/slight/sharp/U-turn and compass instructions visibly update; ordinary launch remains free of QA movement; screenshots show no clipping; full unit/UI suites are green.
 2. Run credential/account/hardware acceptance when external access is available. Done when: Live provider contracts, two-device reminders, protected Worker authentication, and physical-device AR have separate evidence.
+
+### Airport-context integration verification
+On the combined airport-context and Haneda walk branch, a supplied trip uses its own route coverage and timing context. When a pending café wait expires, immediate return uses the direct walk from the passenger's position; the last planned stop's shorter remaining leg cannot substitute for that walk. Local iOS verification passed 84 unit and three UI tests. The Worker passed 38 tests, the journey engine 21, and Chromium 53. The original Haneda simulator screen and two alternate-itinerary browser captures are in Documentation/HCI/review-evidence/airport-context/. These record software behavior with controlled inputs.

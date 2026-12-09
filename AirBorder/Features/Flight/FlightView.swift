@@ -3,9 +3,11 @@ import SwiftUI
 /// Figma "Flight" (858:10400).
 struct FlightView: View {
     @EnvironmentObject private var store: JourneyStore
+    @EnvironmentObject private var airportProvider: AirportProviderReplay
     @Environment(\.openDestination) private var open
 
     var body: some View {
+        let gateAction: (() -> Void)? = store.canOpenGateMap ? { store.openGateMap() } : nil
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(spacing: 8) {
@@ -14,7 +16,8 @@ struct FlightView: View {
                         TravelUpdateBanner(condition: condition, place: .flight)
                             .padding(.bottom, 16)
                     }
-                    TicketCard(flight: store.outbound, previous: SampleJourney.inbound, status: store.flightStatus, gate: store.gate)
+                    TicketCard(flight: store.outbound, previous: store.inbound, status: store.flightStatus,
+                               gate: store.gate, openGateMap: gateAction)
                     links
                 }
                 if store.isAirportTransfer {
@@ -41,9 +44,13 @@ struct FlightView: View {
             Text("Your flight").outfitText(30, .bold).tracking(-1).accessibilityAddTraits(.isHeader)
             Spacer()
             Button { open(.addFlight) } label: {
-                Image("icPlusDark").resizable().frame(width: 20, height: 20)
-                    .frame(width: 44, height: 44)
-                    .background(AB.chip, in: Circle())
+                HStack(spacing: 7) {
+                    Image("icPlusDark").resizable().frame(width: 17, height: 17)
+                    Text("Add flight").outfitText(15, .semibold)
+                }
+                .padding(.horizontal, 13)
+                .frame(minHeight: 44)
+                .background(AB.chip, in: Capsule())
             }
             .buttonStyle(.pressable)
             .accessibilityLabel("Add a flight")
@@ -57,6 +64,10 @@ struct FlightView: View {
         HStack(spacing: 24) {
             TextLink(title: "Journey details") { open(.journeyDetails) }
                 .accessibilityIdentifier("journeyDetailsLink")
+            if airportProvider.supports(store) {
+                TextLink(title: "Airport updates") { open(.airportUpdates) }
+                    .accessibilityIdentifier("airportUpdatesLink")
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 8)
@@ -66,7 +77,128 @@ struct FlightView: View {
     private var planSection: some View {
         PlanStripCard()
         // ponytail: the T2 deck visit keeps its own card; it is landside and not on the airside strip.
-        if store.t2VisitPlanned && store.plan.stops.isEmpty { AddedPlanCard() }
+        if store.hasConcourseCoverage && store.t2VisitPlanned && store.plan.pendingStops.isEmpty { AddedPlanCard() }
+    }
+}
+
+struct AirportUpdatesView: View {
+    @EnvironmentObject private var store: JourneyStore
+    @EnvironmentObject private var airportProvider: AirportProviderReplay
+    @Environment(\.dismiss) private var dismiss
+
+    private static let airportTime: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.timeZone = TimeZone(identifier: "Asia/Tokyo")
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private var checked: Date? { airportProvider.planningLastChecked }
+
+    private var checkSummary: String {
+        let prefix = if airportProvider.planningOffline {
+            "Offline"
+        } else if !airportProvider.planningReachable {
+            "Updates unavailable"
+        } else {
+            ""
+        }
+        guard let checked else { return prefix }
+        let stamp = "Last checked \(Self.airportTime.string(from: checked)) JST"
+        return prefix.isEmpty ? stamp : "\(prefix) · \(stamp)"
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { timeline in
+            let snapshot = airportProvider.currentPlanning(for: store)
+            let now = max(timeline.date, Date.now)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        StackedHeader(title: "Airport updates") { dismiss() }
+                        Text(checkSummary).outfitText(15, .regular, AB.secondary)
+                            .accessibilityIdentifier("airportUpdatesChecked")
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        let onTime = snapshot?.status.value == .onSchedule
+                        observation("Flight", id: "flight", value: onTime ? "On schedule" : "Delayed · Check boarding time",
+                                    timestamp: snapshot?.status.observedAt, at: now)
+                        Divider()
+                        observation("Gate", id: "gate", value: store.gate, timestamp: snapshot?.gateCheckedAt,
+                                    at: now, unavailable: "Last known: \(store.gate)")
+                        Divider()
+                        waitRow("Security", id: "security", wait: snapshot?.security, at: now)
+                        Divider()
+                        waitRow("Café wait", id: "cafe", wait: snapshot?.cafe, at: now)
+                        Divider()
+                        observation("Crowding", id: "crowd", value: snapshot?.crowd.level == .busy ? "Busy" : "Moderate",
+                                    timestamp: snapshot?.crowd.observedAt, at: now)
+                    }
+                    .padding(.horizontal, 14)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 20))
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 24)
+            }
+        }
+        .background(AB.screen.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func observation(_ label: String, id: String, value: String, timestamp: TimeInterval?, at now: Date,
+                             unavailable: String = "Updates unavailable") -> some View {
+        let fresh = isCurrent(timestamp, at: now)
+        return updateRow(label, id: id, value: fresh ? value : unavailable, detail: reportedDetail(timestamp, at: now))
+    }
+
+    private func waitRow(_ label: String, id: String, wait: DriverPlanningSnapshot.Wait?, at now: Date) -> some View {
+        let fresh = isCurrent(wait?.observedAt, at: now)
+        let value = fresh ? wait.map { "\($0.minutes) min" } ?? "Current wait unknown" : "Current wait unknown"
+        let detail: String?
+        if !fresh, airportProvider.planningReachable, let wait, wait.observedAt <= now.timeIntervalSince1970 {
+            let report = Self.airportTime.string(from: Date(timeIntervalSince1970: wait.observedAt))
+            detail = "Last estimate \(wait.minutes) min at \(report)"
+        } else {
+            detail = reportedDetail(wait?.observedAt, at: now)
+        }
+        return updateRow(label, id: id, value: value, detail: detail)
+    }
+
+    private func isCurrent(_ timestamp: TimeInterval?, at now: Date) -> Bool {
+        guard airportProvider.planningReachable, let timestamp else { return false }
+        return DriverPlanningSnapshot.isFresh(timestamp, at: now)
+    }
+
+    private func reportedDetail(_ timestamp: TimeInterval?, at now: Date) -> String? {
+        guard airportProvider.planningReachable, let checked, let timestamp, timestamp <= now.timeIntervalSince1970,
+              floor(timestamp / 60) != floor(checked.timeIntervalSince1970 / 60) else { return nil }
+        let time = Self.airportTime.string(from: Date(timeIntervalSince1970: timestamp))
+        return "Reported \(time)"
+    }
+
+    private func updateRow(_ label: String, id: String, value: String, detail: String?) -> some View {
+        let tag = Text(label).outfitText(14, .bold, AB.gateText)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(AB.gateYellow, in: RoundedRectangle(cornerRadius: 8))
+        let reading = VStack(alignment: .leading, spacing: 2) {
+            Text(value).outfitText(16, .semibold)
+            if let detail { Text(detail).outfitText(13, .regular, AB.secondary) }
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                tag.frame(width: 92, alignment: .leading)
+                reading.fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                tag
+                reading
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("airportUpdate-\(id)")
     }
 }
 
@@ -87,19 +219,32 @@ struct PlanStripCard: View {
     @EnvironmentObject private var store: JourneyStore
     @Environment(\.openDestination) private var open
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.gateAlertPresented) private var gateAlertPresented
     @State private var openStop: PlaceID?
+    var usesTimeline = true
+    var chooseStop: (() -> Void)?
     /// The hint teaches the rows once; it goes away after the first stop is opened.
     @AppStorage(JourneyStore.planHintKey) private var hintSeen = false
 
-    static let stripStart = ClockTime(15, 0)
-    static let stripMinutes = 150
-
     var body: some View {
-        let stops = store.schedule.stops.map(\.stop)
-        VStack(alignment: .leading, spacing: 20) {
-            header
+        if let schedule = store.schedule, let context = store.journey.planning {
+            planCard(schedule, context: context)
+        } else {
+            Text("Gate timing is unavailable for this connection.")
+                .outfitText(15, .regular, AB.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(18)
+                .background(.white, in: RoundedRectangle(cornerRadius: 24))
+        }
+    }
+
+    private func planCard(_ schedule: Schedule, context: PlanningContext) -> some View {
+        let stops = schedule.stops.map(\.stop)
+        let showsTimeline = usesTimeline && !store.planTimingUnavailable
+        return VStack(alignment: .leading, spacing: 20) {
+            header(schedule)
             if let suggestion = store.suggestion {
-                cafeNotice(suggestion)
+                queueNotice(suggestion, arrival: schedule.arriveAtGate)
             }
             if stops.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -110,14 +255,16 @@ struct PlanStripCard: View {
                 .transition(.opacity)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    if !hintSeen {
+                    if !hintSeen && !store.planTimingUnavailable {
                         Text("Tap a stop to change its times").outfitText(15, .regular, AB.secondary)
                             .transition(.opacity.combined(with: .offset(y: -4)))
                     }
-                    hours
+                    if showsTimeline { hours(context) }
                     ForEach(stops) { stop in
-                        lane(stop)
-                            .transition(.opacity.combined(with: .offset(y: -8)))
+                        Group {
+                            if showsTimeline { lane(stop, context: context) } else { stopRow(stop) }
+                        }
+                        .transition(.opacity.combined(with: .offset(y: -8)))
                         if openStop == stop.id {
                             StopTimesEditor(stop: stop) { openStop = nil }
                                 .transition(reduceMotion ? .opacity : .asymmetric(
@@ -125,7 +272,7 @@ struct PlanStripCard: View {
                                     removal: .opacity.animation(.easeOut(duration: 0.12))))
                         }
                     }
-                    legend.padding(.top, 4)
+                    legend(context).padding(.top, 4)
                 }
             }
         }
@@ -138,21 +285,26 @@ struct PlanStripCard: View {
         .animation(.abOut, value: hintSeen)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("planCard")
+        .accessibilityHidden(gateAlertPresented)
+        .allowsHitTesting(!gateAlertPresented)
     }
 
-    private var header: some View {
-        let timed = store.schedule
+    private func header(_ timed: Schedule) -> some View {
+        let assignment = store.gateAssignment
+        let gateAlert = store.alertPresentation(for: .gateChange)
+        let timingLabel = store.planTimingUnavailable ? "Gate arrival —" :
+            (timed.stops.isEmpty ? "Leave by \(timed.leave)" : "Estimated gate arrival \(timed.arriveAtGate)")
+        let timingColor = store.planTimingUnavailable ? AB.secondary : ((store.minutesToSpare ?? 0) < 0 ? AB.alert : AB.primary)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Your plan").outfitText(22, .bold).accessibilityAddTraits(.isHeader)
-                Text(timed.stops.isEmpty
-                    ? "Leave by \(timed.leave)"
-                    : "Estimated gate arrival \(timed.arriveAtGate)")
-                    .outfitText(15, .semibold, store.minutesToSpare < 0 ? AB.alert : AB.primary)
+                Text(timingLabel)
+                    .outfitText(15, .semibold, timingColor)
+                    .accessibilityLabel(store.planTimingUnavailable ? "Estimated gate arrival unavailable" : timingLabel)
                     .accessibilityIdentifier("planGateTiming")
             }
             Spacer()
-            Button(action: route) {
+            Button { route(assignment: assignment, alert: gateAlert) } label: {
                 HStack(spacing: 9) {
                     Image("icWalkWhite").resizable().frame(width: 21, height: 21)
                     Text("Route").outfitText(14, .semibold, .white)
@@ -166,12 +318,12 @@ struct PlanStripCard: View {
         }
     }
 
-    private func cafeNotice(_ suggestion: PlanSuggestion) -> some View {
+    private func queueNotice(_ suggestion: PlanSuggestion, arrival: ClockTime) -> some View {
         InfoCard(padding: 14, radius: 16, background: AB.ticket) {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Café wait increased by \(suggestion.extraMinutes) min").outfitText(17, .bold, .white)
-                    Text("Gate arrival \(store.schedule.arriveAtGate). \(suggestion.detail)")
+                    Text("\(suggestion.delayedStop.shortName.capitalized) wait increased by \(suggestion.extraMinutes) min").outfitText(17, .bold, .white)
+                    Text("Gate arrival \(arrival). \(suggestion.detail)")
                         .outfitText(14, .regular, AB.ice)
                 }
                 .accessibilityElement(children: .combine)
@@ -193,7 +345,9 @@ struct PlanStripCard: View {
     }
 
     private var addStopButton: some View {
-        Button { store.tab = .layover } label: {
+        Button {
+            if let chooseStop { chooseStop() } else { store.tab = .layover }
+        } label: {
             Text("+  Add a stop").outfitText(18, .bold, AB.primary)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .background(AB.primary.opacity(0.08), in: Capsule())
@@ -204,11 +358,11 @@ struct PlanStripCard: View {
         .accessibilityIdentifier("addStop")
     }
 
-    private var hours: some View {
+    private func hours(_ context: PlanningContext) -> some View {
         GeometryReader { proxy in
-            ForEach([0, 60, 120], id: \.self) { offset in
-                Text((Self.stripStart + offset).description).outfitText(13, .medium, AB.secondary)
-                    .offset(x: proxy.size.width * CGFloat(offset) / CGFloat(Self.stripMinutes))
+            ForEach(Array(stride(from: 0, to: context.timelineMinutes, by: 60)), id: \.self) { offset in
+                Text((context.timelineStart + offset).description).outfitText(13, .medium, AB.secondary)
+                    .offset(x: proxy.size.width * CGFloat(offset) / CGFloat(context.timelineMinutes))
             }
         }
         .frame(height: 18)
@@ -216,10 +370,10 @@ struct PlanStripCard: View {
     }
 
     /// Figma "Legend": what the yellow and red lines mean.
-    private var legend: some View {
+    private func legend(_ context: PlanningContext) -> some View {
         HStack(spacing: 16) {
-            legendItem(AB.gateYellow, "Be at gate \(SampleJourney.gateArrivalTarget)")
-            legendItem(AB.alert, "Gate closes \(store.outbound.gateCloses ?? SampleJourney.gateArrivalTarget)")
+            legendItem(AB.gateYellow, "Be at gate \(context.gateArrivalTarget)")
+            if let closes = context.gateCloses { legendItem(AB.alert, "Gate closes \(closes)") }
         }
     }
 
@@ -230,20 +384,18 @@ struct PlanStripCard: View {
         }
     }
 
-    private func lane(_ stop: PlanStop) -> some View {
+    private func lane(_ stop: PlanStop, context: PlanningContext) -> some View {
         let times = store.times(stop.id)
         let isOpen = openStop == stop.id
         return Button {
-            Haptics.tick()
-            openStop = isOpen ? nil : stop.id
-            hintSeen = true
+            toggleEditor(stop.id)
         } label: {
             GeometryReader { proxy in
                 let width = proxy.size.width
-                let x = { (time: ClockTime) in width * CGFloat(time - Self.stripStart) / CGFloat(Self.stripMinutes) }
+                let x = { (time: ClockTime) in width * CGFloat(time - context.timelineStart) / CGFloat(context.timelineMinutes) }
                 ZStack(alignment: .leading) {
                     if let times {
-                        Text(stop.id == .cafe ? "Café" : stop.id.shortLabel.capitalized)
+                        Text(store.hasConcourseCoverage ? (stop.id == .cafe ? "Café" : stop.id.shortLabel.capitalized) : stop.shortName)
                             .outfitText(13, .bold, Self.textColor(stop.id))
                             .minimumScaleFactor(0.75)
                             .lineLimit(1)
@@ -253,8 +405,10 @@ struct PlanStripCard: View {
                             .shadow(color: Self.color(stop.id).opacity(isOpen ? 0.35 : 0), radius: 6, y: 2)
                             .offset(x: x(times.arrive))
                     }
-                    Rectangle().fill(AB.gateYellow).frame(width: 2).offset(x: x(SampleJourney.gateArrivalTarget))
-                    Rectangle().fill(AB.alert).frame(width: 2).offset(x: x(store.outbound.gateCloses ?? SampleJourney.gateArrivalTarget))
+                    Rectangle().fill(AB.gateYellow).frame(width: 2).offset(x: x(context.gateArrivalTarget))
+                    if let closes = context.gateCloses {
+                        Rectangle().fill(AB.alert).frame(width: 2).offset(x: x(closes))
+                    }
                     Image(systemName: "chevron.down")
                         .font(.system(size: 12, weight: .bold))
                         .rotationEffect(.degrees(isOpen ? 180 : 0))
@@ -279,10 +433,46 @@ struct PlanStripCard: View {
         .accessibilityIdentifier("lane-\(stop.id.rawValue)")
     }
 
+    private func stopRow(_ stop: PlanStop) -> some View {
+        let isOpen = openStop == stop.id
+        return Button { toggleEditor(stop.id) } label: {
+            HStack(spacing: 12) {
+                Circle().stroke(AB.primary, lineWidth: 2).frame(width: 13, height: 13)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(stop.name).outfitText(17, .bold)
+                    if store.planTimingUnavailable {
+                        Text(stop.id == .cafe ? "Wait unavailable" : "\(stop.plannedVisitMinutes) min visit")
+                            .outfitText(14, .regular, AB.secondary)
+                    } else if let times = store.times(stop.id) {
+                        Text("Arrive \(times.arrive) · Leave \(times.leave)").outfitText(14, .regular, AB.secondary)
+                    }
+                }
+                Spacer(minLength: 5)
+                Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(AB.primary)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .accessibilityHint(isOpen ? "Hide stop details" : store.planTimingUnavailable ? "Review stop" : "Change times")
+        .accessibilityIdentifier("plan-stop-\(stop.id.rawValue)")
+    }
+
+    private func toggleEditor(_ id: PlaceID) {
+        Haptics.tick()
+        openStop = openStop == id ? nil : id
+        hintSeen = true
+    }
+
     /// Figma home Route: opens the route, which passes every stop in the plan.
-    private func route() {
-        if store.alerts[.gateChange] != nil { store.acknowledge(.gateChange) }
-        if store.plan.stops.isEmpty && store.t2VisitPlanned { return open(.t2Deck) }
+    private func route(assignment: JourneyStore.GateAssignment, alert: AlertPresentation?) {
+        guard store.canOpenPlanRoute(for: assignment) else { return }
+        if let alert, !store.acknowledge(alert) { return }
+        if store.hasConcourseCoverage && store.plan.pendingStops.isEmpty && store.t2VisitPlanned { return open(.t2Deck) }
         store.openRoute()
     }
 
@@ -300,32 +490,49 @@ struct PlanStripCard: View {
     static func textColor(_ id: PlaceID) -> Color { [.skyLounge, .bento, .udon].contains(id) ? AB.ticket : .white }
 }
 
+struct PlanDetailView: View {
+    @EnvironmentObject private var store: JourneyStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                BackButton(showsText: true) { dismiss() }
+                if let condition = store.primaryCondition {
+                    TravelUpdateBanner(condition: condition, place: .layover)
+                }
+                if let condition = store.timingCondition {
+                    ScenarioPlanSection(condition: condition)
+                } else {
+                    PlanStripCard(usesTimeline: false) {
+                        dismiss()
+                        store.tab = .layover
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 24)
+        }
+        .background(AB.screen.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .accessibilityIdentifier("planDetails")
+    }
+}
+
 /// One stop's details under its strip row: where it is, Arrive/Leave in 15-minute steps, overlaps and Remove.
 private struct StopTimesEditor: View {
     @EnvironmentObject private var store: JourneyStore
+    @Environment(\.gateAlertPresented) private var gateAlertPresented
+    @AccessibilityFocusState(for: .voiceOver) private var focusedTimeControl: String?
     let stop: PlanStop
     let close: () -> Void
     @State private var shakes: [String: CGFloat] = [:]
+    @State private var lastFocusedTimeControl: String?
 
     var body: some View {
         if let times = store.times(stop.id) {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top, spacing: 10) {
-                    RoundedRectangle(cornerRadius: 2).fill(PlanStripCard.color(stop.id)).frame(width: 4)
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .center) {
-                            Text(stop.name).outfitText(19, .bold)
-                            Spacer(minLength: 8)
-                            removeButton
-                        }
-                        HStack(spacing: 6) {
-                            fact("building.2", "Terminal 3, \(stop.id.floor)")
-                            fact("figure.walk", "\(store.walkMinutes(stop.id, .gate)) min to gate")
-                        }
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .staggered(0)
+                detailsHeader.staggered(0)
                 HStack(spacing: 12) {
                     stepper("Arrive", times.arrive, latest: false,
                             earlier: store.earliestArrival(for: stop.id).flatMap {
@@ -342,7 +549,7 @@ private struct StopTimesEditor: View {
                 ForEach(store.overlapping(stop.id)) { other in
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 14, weight: .bold)).foregroundStyle(AB.alert)
-                        Text("Overlaps \(other.id.shortLabel)").outfitText(15, .bold, AB.alert)
+                        Text("Overlaps \(store.hasConcourseCoverage ? other.id.shortLabel : other.shortName)").outfitText(15, .bold, AB.alert)
                             .lineLimit(1).minimumScaleFactor(0.85)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityLabel("Overlaps with \(other.name)")
@@ -373,7 +580,39 @@ private struct StopTimesEditor: View {
             .padding(.top, 18)
             .padding(.bottom, 22)
             .overlay(alignment: .top) { Rectangle().fill(AB.screen).frame(height: 1).padding(.top, 8) }
+            .onChange(of: focusedTimeControl) { _, newFocus in
+                if let newFocus { lastFocusedTimeControl = newFocus }
+            }
+            .task(id: gateAlertPresented) {
+                guard !gateAlertPresented, let lastFocusedTimeControl, store.tab == .flight else { return }
+                // Wait until the modal's accessibility tree has been removed before restoring focus.
+                await Task.yield()
+                if !Task.isCancelled { focusedTimeControl = lastFocusedTimeControl }
+            }
+        } else if store.planTimingUnavailable {
+            detailsHeader
+                .padding(.top, 18)
+                .padding(.bottom, 22)
+                .overlay(alignment: .top) { Rectangle().fill(AB.screen).frame(height: 1).padding(.top, 8) }
         }
+    }
+
+    private var detailsHeader: some View {
+        HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 2).fill(PlanStripCard.color(stop.id)).frame(width: 4)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .center) {
+                    Text(stop.name).outfitText(19, .bold)
+                    Spacer(minLength: 8)
+                    removeButton
+                }
+                HStack(spacing: 6) {
+                    if store.hasConcourseCoverage { fact("building.2", "Terminal \(store.outbound.departureTerminal), \(stop.id.floor)") }
+                    if let walk = store.walkMinutes(stop.id, .gate) { fact("figure.walk", "\(walk) min to gate") }
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var removeButton: some View {
@@ -412,9 +651,9 @@ private struct StopTimesEditor: View {
 
     /// Leave enough room for the walk as well as the next stop.
     private func fix(for mine: (arrive: ClockTime, leave: ClockTime, latest: ClockTime), other: PlanStop) -> (title: String, apply: () -> Void)? {
-        guard let theirs = store.times(other.id) else { return nil }
+        guard let theirs = store.times(other.id), let walk = store.walkMinutes(stop.id, other.id) else { return nil }
         let requested = other.arrive ?? theirs.arrive
-        let leave = requested - store.walkMinutes(stop.id, other.id)
+        let leave = requested - walk
         if mine.arrive <= requested && store.canLeave(stop.id, at: leave) {
             return ("Leave \(leave)", { store.setTimes(stop.id, leave: leave) })
         }
@@ -473,6 +712,7 @@ private struct StopTimesEditor: View {
         .buttonStyle(.pressable)
         .opacity(target == nil ? 0.35 : 1)
         .accessibilityLabel(label)
+        .accessibilityFocused($focusedTimeControl, equals: label)
         .accessibilityValue(target == nil ? "Not available" : "")
     }
 }

@@ -1,9 +1,11 @@
+// SUBSTANTIVE: Routes passenger navigation and journey state transitions.
 import SwiftUI
 
 /// Screens pushed on top of a tab.
 enum Destination: Hashable {
-    case journeyDetails, journeySteps, addFlight, importFlight, manualEntry
-    case reviewEntered(ManualFlight), manualFlights, editFlight, chooseFlight, chooseDate, choosePurpose
+    case journeyDetails, journeySteps, addFlight, importFlight, manualEntry, plan, airportGuides
+    case reviewCafe(wait: Int, arrival: ClockTime), nearbyLounges, nextFlights, airportUpdates
+    case editImported(ParsedTicket), reviewEntered(ManualFlight), manualFlights, editFlight, chooseFlight, chooseDate, choosePurpose
     case checkFlight, flightSaved, baggage, declareBaggage, returnFlight
     case cameraPermission, ticketCamera, cameraUnavailable, unreadableTicket, capturedReview(ParsedTicket), ticketSaved
     case returnToGate(PlaceID)
@@ -11,13 +13,29 @@ enum Destination: Hashable {
     case choosePDF, importWallet, connectGmail, connectCalendar, reviewImported(ParsedTicket), flightUpdated, reviewFlight
     case connectedAccounts, healthPermission, removeHealth, airportWalking, previousTrips, savedFlights
     case language, about, help, editProfile, tutorial
-    case alerts(AlertKind)
+    case alerts(AlertPresentation)
+
+    static func presentingAlert(_ alert: AlertPresentation, on path: [Self]) -> [Self] {
+        withoutActiveAlert(in: path) + [.alerts(alert)]
+    }
+
+    static func withoutActiveAlert(in path: [Self]) -> [Self] {
+        if case .alerts = path.last { return Array(path.dropLast()) }
+        return path
+    }
+
+    static func showingArrivalAfterClosure(on path: [Self]) -> [Self] {
+        if case .alerts = path.last { return [] }
+        return path
+    }
 }
 
 struct RootView: View {
     @EnvironmentObject private var store: JourneyStore
     @State private var paths: [AppTab: [Destination]] = [:]
     @State private var showsGateAlert = false
+    @State private var gateAlert: AlertPresentation?
+    private var hasModalOverlay: Bool { store.asksForCamera }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -31,22 +49,21 @@ struct RootView: View {
                                     .toolbar(destination == .journeyDetails ? .visible : .hidden, for: .tabBar)
                             }
                     }
+                    .accessibilityHidden(hasModalOverlay)
                     .tabItem { Label(tab.title, systemImage: tab.symbol) }
                     .accessibilityIdentifier("tab-\(tab.rawValue)")
                     .tag(tab)
                 }
             }
             .tint(AB.primary)
+            .accessibilityHidden(hasModalOverlay)
+            .allowsHitTesting(!hasModalOverlay)
             if let toast = store.toast {
                 ToastView(toast: toast, perform: toast.action == nil ? nil : { store.performToastAction() })
+                    .accessibilityHidden(hasModalOverlay)
                     .padding(.bottom, showsTabBar ? 96 : 24)
                     .transition(.opacity)
                     .zIndex(2)
-            }
-            if showsGateAlert {
-                GateChangeAlert { showsGateAlert = false }
-                    .transition(.opacity)
-                    .zIndex(3)
             }
             if store.asksForCamera {
                 CameraPrompt()
@@ -55,8 +72,8 @@ struct RootView: View {
             }
         }
         .background(AB.screen.ignoresSafeArea())
-        .animation(.easeOut(duration: 0.2), value: showsGateAlert)
         .animation(.easeOut(duration: 0.2), value: store.asksForCamera)
+        .environment(\.gateAlertPresented, showsGateAlert)
         .environment(\.openDestination, OpenDestinationAction { destination in
             paths[store.tab, default: []].append(destination)
         })
@@ -71,25 +88,62 @@ struct RootView: View {
             paths[store.tab] = path
         })
         .onChange(of: store.alertToPresent) { presentAlert() }
+        .onChange(of: store.primaryCondition) { dismissSupersededAlert() }
+        .onChange(of: store.gateMapRequest) { paths[.route] = [] }
         .onAppear { presentAlert() }
         .onChange(of: store.onboardingSeen) { presentAlert() }
+        .fullScreenCover(isPresented: $showsGateAlert) {
+            if let alert = gateAlert {
+                GateChangeAlert(presentation: alert) { closeGateAlert(ifCurrent: alert) }
+                    .id(alert)
+                    .environmentObject(store)
+                    .presentationBackground(.clear)
+            }
+        }
         .fullScreenCover(isPresented: Binding(get: { !store.onboardingSeen }, set: { _ in })) {
-            OnboardingFlow(startAt: 0) {}.environmentObject(store)
+            OnboardingFlow(startAt: 0) {
+                store.tab = .flight
+                store.onboardingSeen = true
+            }.environmentObject(store)
         }
     }
 
     /// A gate change shows the Figma alert over the current screen; other alerts open the Alerts screen on Flight.
     private func presentAlert() {
-        guard let kind = store.alertToPresent, store.onboardingSeen else { return }
+        guard let alert = store.alertToPresent, store.onboardingSeen else { return }
         store.alertToPresent = nil
-        if kind == .gateChange {
-            showsGateAlert = true
+        guard store.isCurrent(alert) else { return }
+        if alert.kind == .gateChange {
+            gateAlert = alert
+            setGateAlert(true)
             return
         }
+        gateAlert = nil
+        setGateAlert(false)
         store.tab = .flight
-        if paths[.flight]?.last != .alerts(kind) {
-            paths[.flight, default: []].append(.alerts(kind))
-        }
+        paths[.flight] = Destination.presentingAlert(alert, on: paths[.flight, default: []])
+    }
+
+    private func closeGateAlert(ifCurrent alert: AlertPresentation) {
+        guard gateAlert == alert else { return }
+        gateAlert = nil
+        setGateAlert(false)
+    }
+
+    private func dismissSupersededAlert() {
+        guard case .arrivesAfterClosure = store.primaryCondition else { return }
+        let wasShowingGate = showsGateAlert
+        gateAlert = nil
+        setGateAlert(false)
+        paths[.flight] = Destination.showingArrivalAfterClosure(on: paths[.flight, default: []])
+        if wasShowingGate { store.tab = .flight }
+    }
+
+    private func setGateAlert(_ isPresented: Bool) {
+        // The alert retains its own short transition within the native modal presentation.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { showsGateAlert = isPresented }
     }
 
     /// The tab bar shows on the four tab roots and on Journey details, as in Figma.
@@ -117,9 +171,16 @@ struct RootView: View {
         switch destination {
         case .journeyDetails: JourneyDetailsView()
         case .journeySteps: JourneyStepsView()
+        case .plan: PlanDetailView()
+        case .airportGuides: AirportGuidesView()
+        case let .reviewCafe(wait, arrival): CafeOfferReview(wait: wait, arrival: arrival)
+        case .nearbyLounges: NearbyLoungesView()
+        case .nextFlights: NextFlightsView()
+        case .airportUpdates: AirportUpdatesView()
         case .addFlight: AddFlightSummaryView()
         case .importFlight: AddFlightView()
         case .manualEntry: ManualEntryView()
+        case let .editImported(ticket): ManualEntryView(ticket: ticket)
         case let .reviewEntered(flight): ReviewEnteredView(flight: flight)
         case .manualFlights: ManualFlightsView()
         case .editFlight: EditFlightView()
@@ -144,17 +205,17 @@ struct RootView: View {
         case let .reviewImported(ticket): ReviewImportedView(ticket: ticket)
         case .flightUpdated: FlightUpdatedView()
         case .reviewFlight: ReviewFlightView()
-        case let .returnToGate(place): ReturnToGateView(place: place)
-        case .anaLounge: ANALoungeView()
-        case .loungeMap: LoungeMapView()
-        case let .landsideRoute(deck): LandsideRouteView(observationDeck: deck)
-        case .facilityGuide: FacilityGuideView()
-        case .t2Deck: T2DeckView()
-        case .t2NotEnoughTime: T2NotEnoughTimeView()
-        case .toTerminal2: ToTerminal2View()
-        case .atTerminal2: AtTerminal2View()
-        case .returnFromT2: ReturnFromT2View()
-        case .shuttleFull: ShuttleFullView()
+        case let .returnToGate(place): coveredFacility { ReturnToGateView(place: place) }
+        case .anaLounge: coveredFacility { ANALoungeView() }
+        case .loungeMap: coveredFacility { LoungeMapView() }
+        case let .landsideRoute(deck): coveredFacility { LandsideRouteView(observationDeck: deck) }
+        case .facilityGuide: coveredFacility { FacilityGuideView() }
+        case .t2Deck: coveredFacility { T2DeckView() }
+        case .t2NotEnoughTime: coveredFacility { T2NotEnoughTimeView() }
+        case .toTerminal2: coveredFacility { ToTerminal2View() }
+        case .atTerminal2: coveredFacility { AtTerminal2View() }
+        case .returnFromT2: coveredFacility { ReturnFromT2View() }
+        case .shuttleFull: coveredFacility { ShuttleFullView() }
         case .connectedAccounts: ConnectedAccountsView()
         case .healthPermission: HealthPermissionView()
         case .removeHealth: RemoveHealthView()
@@ -166,7 +227,19 @@ struct RootView: View {
         case .help: AboutView()
         case .editProfile: EditProfileView()
         case .tutorial: TutorialReplay()
-        case let .alerts(kind): AlertsView(kind: kind)
+        case let .alerts(alert): AlertsView(presentation: alert).id(alert)
+        }
+    }
+
+    @ViewBuilder
+    private func coveredFacility<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        if store.hasConcourseCoverage {
+            content()
+        } else {
+            PlaceScreen(title: "Facilities") {
+                Text("This connection has no available facility directions.")
+                    .outfitText(15, .regular, AB.muted)
+            }
         }
     }
 }
@@ -180,6 +253,10 @@ struct OpenDestinationAction {
 
 private struct OpenDestinationKey: EnvironmentKey {
     static let defaultValue = OpenDestinationAction { _ in }
+}
+
+private struct GateAlertPresentedKey: EnvironmentKey {
+    static let defaultValue = false
 }
 
 struct PopToRootAction {
@@ -201,6 +278,11 @@ private struct PopToRootKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    var gateAlertPresented: Bool {
+        get { self[GateAlertPresentedKey.self] }
+        set { self[GateAlertPresentedKey.self] = newValue }
+    }
+
     var openDestination: OpenDestinationAction {
         get { self[OpenDestinationKey.self] }
         set { self[OpenDestinationKey.self] = newValue }

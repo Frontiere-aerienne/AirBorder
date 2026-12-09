@@ -1,0 +1,14 @@
+{
+  "date": "2026-11-30",
+  "native_unit_tests_passed": 81,
+  "independent_python_tests_passed": 32,
+  "focused_simulator_tests_passed": [
+    "testCafeWaitExpiryPreservesThePlanAndFreshReportRestoresTiming",
+    "testContinuousCafeWalkRecoversLandmarkAndKeepsPoseAtGateChange",
+    "testFinishedAndSkippedCafeStayResolvedAfterRelaunchAndAddingAnotherStop",
+    "testRoutePreviewPlaysPausesRestartsAndExitsWithoutAdvancingJourney",
+    "testRoutePreviewReturnsToLatestRealPositionAndClosesOnGateChange"
+  ],
+  "test_correction": "The new Finish/Skip test initially queried the Plan-row identifier on Flight. It now asserts the exact Flight timeline identifier and passed on a focused rerun; no app code changed during that correction.",
+  "scope": "Local unit, driver and focused simulator verification. Hosted CI must be checked for the published commit. This does not establish physical indoor-positioning accuracy or participant-study outcomes."
+}

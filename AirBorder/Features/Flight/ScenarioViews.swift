@@ -1,3 +1,4 @@
+// SUBSTANTIVE: Presents journey warnings and recovery choices.
 import AVFoundation
 import SwiftUI
 
@@ -11,11 +12,8 @@ extension AB {
     static let riskTag = Color(hex: 0xDB5247)
 }
 
-/// ANA reservations and boarding help, as on the Figma alerts and Boarding assistance sheet.
-enum ANAHelp {
-    static let phone = "+81366260648"
-    static let hours = "07:00–19:00"
-    static var url: URL? { URL(string: "tel:\(phone)") }
+extension JourneyStore {
+    var boardingContact: BoardingContact? { journey.presentation?.boardingContact }
 }
 
 /// Where a travel update is shown; the copy and action follow the Figma screen for that place.
@@ -96,9 +94,9 @@ struct TravelUpdateBanner: View {
 
     private var transferTitle: String {
         switch place {
-        case .flight: "Change airports: Haneda → Narita"
-        case .details: "Next flight leaves from Narita"
-        case .layover, .route: "Transfer to Narita comes first"
+        case .flight: "Change airports: \(store.transferArrivalName) → \(store.transferDepartureName)"
+        case .details: "Next flight leaves from \(store.transferDepartureName)"
+        case .layover, .route: "Transfer to \(store.transferDepartureName) comes first"
         }
     }
 
@@ -126,8 +124,17 @@ struct TravelUpdateBanner: View {
     }
 
     private var action: (title: String, perform: () -> Void)? {
-        let route = ("Route", { store.openRoute(directToGate: true) })
-        let call = ("Call ANA", { if let url = ANAHelp.url { openURL(url) } })
+        let alert = condition.alertKind.flatMap { store.alertPresentation(for: $0) }
+        let route = ("Route", {
+            guard let alert, store.acknowledge(alert) else { return }
+            store.openRoute(directToGate: true)
+        })
+        let call: (title: String, perform: () -> Void)
+        if let contact = store.boardingContact, let url = contact.url {
+            call = ("Call \(contact.name)", { openURL(url) })
+        } else {
+            call = ("Get help", { showsAssistance = true })
+        }
         switch (condition, place) {
         case (.returnNow, .details), (.returnNow, .layover): return route
         case (.boardingAtRisk, .flight), (.boardingAtRisk, .route): return call
@@ -139,9 +146,13 @@ struct TravelUpdateBanner: View {
 
     private var tapAction: (() -> Void)? {
         // Figma "Gate change strip": tapping it anywhere shows the gate change again.
-        if case .gateChanged = condition { return { store.alertToPresent = .gateChange } }
+        if case .gateChanged = condition, let alert = store.alertPresentation(for: .gateChange) {
+            return { if store.isCurrent(alert) { store.alertToPresent = alert } }
+        }
         guard place == .flight else { return nil }
-        if let kind = condition.alertKind { return { open(.alerts(kind)) } }
+        if let kind = condition.alertKind, let alert = store.alertPresentation(for: kind) {
+            return { if store.isCurrent(alert) { open(.alerts(alert)) } }
+        }
         if case .arrivesAfterClosure = condition { return { showsAssistance = true } }
         return nil
     }
@@ -153,6 +164,11 @@ struct TravelUpdateBanner: View {
 /// and two actions along the bottom. Used for gate changes and for asking to use the camera.
 struct AirBorderPopup<Visual: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @AccessibilityFocusState(for: .voiceOver) private var titleFocused: Bool
+    @ScaledMetric(relativeTo: .headline) private var titleSize = 17.0
+    @ScaledMetric(relativeTo: .body) private var messageSize = 15.0
+    @ScaledMetric(relativeTo: .body) private var actionSize = 17.0
     let title: String
     let message: String
     let id: String
@@ -164,17 +180,41 @@ struct AirBorderPopup<Visual: View>: View {
     var body: some View {
         ZStack {
             Color.black.opacity(0.4).ignoresSafeArea().onTapGesture(perform: secondary.perform)
-            VStack(spacing: 0) {
-                VStack(spacing: 14) {
-                    Text(title).outfitText(17, .bold).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
-                    visual
-                    Text(message)
-                        .outfitText(15, .regular, AB.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(20)
+                .accessibilityHidden(true)
+            ViewThatFits(in: .vertical) {
+                card.fixedSize(horizontal: false, vertical: true)
+                ScrollView { card }
+            }
+            .frame(maxWidth: dynamicType.isAccessibilitySize ? 350 : 300)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+        }
+        .onAppear { if !reduceMotion { withAnimation(.abOut) { shown = true } } }
+        .task {
+            await Task.yield()
+            if !Task.isCancelled { titleFocused = true }
+        }
+    }
+
+    private var card: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 14) {
+                Text(title).outfitText(titleSize, .bold).multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($titleFocused)
+                visual
+                Text(message)
+                    .outfitText(messageSize, .regular, AB.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(20)
+            Rectangle().fill(AB.border).frame(height: 1)
+            if dynamicType.isAccessibilitySize {
+                action(primary.title, .bold, id: primary.id, perform: primary.perform)
                 Rectangle().fill(AB.border).frame(height: 1)
+                action(secondary.title, .regular, id: secondary.id, perform: secondary.perform)
+            } else {
                 HStack(spacing: 0) {
                     action(secondary.title, .regular, id: secondary.id, perform: secondary.perform)
                     Rectangle().fill(AB.border).frame(width: 1)
@@ -182,19 +222,23 @@ struct AirBorderPopup<Visual: View>: View {
                 }
                 .frame(height: 52)
             }
-            .frame(width: 300)
-            .background(.white, in: RoundedRectangle(cornerRadius: 16))
-            .scaleEffect(shown || reduceMotion ? 1 : 0.95)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(id)
-            .accessibilityAddTraits(.isModal)
         }
-        .onAppear { withAnimation(.abOut) { shown = true } }
+        .background(.white, in: RoundedRectangle(cornerRadius: 16))
+        .scaleEffect(shown || reduceMotion ? 1 : 0.95)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(id)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, secondary.perform)
     }
 
     private func action(_ title: String, _ weight: OutfitWeight, id: String, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
-            Text(title).outfitText(17, weight, AB.primary).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+            Text(title).outfitText(actionSize, weight, AB.primary)
+                .multilineTextAlignment(.center)
+                .padding(.vertical, 9)
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.pressable)
         .accessibilityIdentifier(id)
@@ -204,17 +248,22 @@ struct AirBorderPopup<Visual: View>: View {
 /// Figma "Gate change alert" (1157:17460).
 struct GateChangeAlert: View {
     @EnvironmentObject private var store: JourneyStore
+    @EnvironmentObject private var terminalReplay: TerminalReplay
+    let presentation: AlertPresentation
     let dismiss: () -> Void
 
     var body: some View {
-        let previousGate = store.feed?.previousGate ?? store.outbound.departureGate
+        let previousGate = presentation.previousGate
+        let walk = store.knownGateWalkMinutes(for: store.routeChoice)
+        let direction = walk.map { "It’s a \($0) min walk." } ?? "Indoor directions aren’t available here."
+        let gateMessage = "\(store.outbound.number) now departs from Gate \(presentation.gate)."
         AirBorderPopup(
             title: "Gate changed",
-            message: "\(store.outbound.number) now departs from Gate \(store.gate). It’s a \(store.gateWalkMinutes) min walk.",
+            message: terminalReplay.officialGate == "adaptive" ? gateMessage : gateMessage + " " + direction,
             id: "gateAlert",
             secondary: ("Dismiss", "alertDismiss", dismiss),
             primary: ("View route", "alertRoute", {
-                store.acknowledge(.gateChange)
+                guard store.acknowledge(presentation) else { return }
                 dismiss()
                 store.openRoute(directToGate: store.hasTimingSituation)
             })
@@ -222,13 +271,13 @@ struct GateChangeAlert: View {
             HStack(spacing: 10) {
                 gate(previousGate, old: true)
                 Image(systemName: "arrow.right").font(.system(size: 16, weight: .bold)).foregroundStyle(AB.ticket)
-                gate(store.gate, old: false)
+                gate(presentation.gate, old: false)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Gate \(previousGate) changed to \(store.gate)")
+            .accessibilityLabel("Gate \(previousGate) changed to \(presentation.gate)")
         }
         .onAppear {
-            store.alertSeen(.gateChange)
+            store.alertSeen(presentation)
             Haptics.warning()
         }
     }
@@ -277,20 +326,22 @@ struct AlertsView: View {
     @EnvironmentObject private var store: JourneyStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    let kind: AlertKind
+    let presentation: AlertPresentation
     @State private var reminder = false
+    @State private var showsAssistance = false
+
+    private var kind: AlertKind { presentation.kind }
 
     var body: some View {
-        let record = store.alerts[kind]
         VStack(alignment: .leading, spacing: 16) {
             BackButton { dismiss() }.offset(x: -9)
             Text("Alerts").outfitText(30, .bold).accessibilityAddTraits(.isHeader)
-            Text(stamp(record)).outfitText(13, .regular, AB.muted)
+            Text(stamp).outfitText(13, .regular, AB.muted)
             card
             HStack {
                 Spacer()
                 Button {
-                    store.acknowledge(kind)
+                    guard store.acknowledge(presentation) else { return }
                     dismiss()
                     store.openRoute(directToGate: kind != .gateChange || store.hasTimingSituation)
                 } label: {
@@ -312,9 +363,12 @@ struct AlertsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AB.screen.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: $showsAssistance) { BoardingAssistanceSheet() }
         .onAppear {
-            reminder = record?.isReminder(at: Date()) ?? false
-            store.alertSeen(kind)
+            if store.alertPresentation(for: kind) == presentation {
+                reminder = store.alerts[kind]?.isReminder(at: Date()) ?? false
+            }
+            store.alertSeen(presentation)
         }
     }
 
@@ -326,21 +380,25 @@ struct AlertsView: View {
             }
             Text(headline).outfitText(22, .bold, AB.ice)
             HStack(spacing: 8) {
-                GateSign(gate: store.gate)
+                GateSign(gate: presentation.gate)
                 Text("closes").outfitText(15, .regular, AB.ice.opacity(0.75))
-                Text(store.outbound.gateCloses?.description ?? "–").outfitText(20, .semibold, AB.ice)
+                Text(presentation.closes?.description ?? "–").outfitText(20, .semibold, AB.ice)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 2)
                     .background(AB.ice.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
             }
             .accessibilityElement(children: .combine)
-            HStack(spacing: 6) {
-                Image("icWalkSmall").renderingMode(.template).resizable().foregroundStyle(AB.sky).frame(width: 18, height: 18)
-                Text(walkText).outfitText(14, .semibold, AB.sky)
+            if let walkText {
+                HStack(spacing: 6) {
+                    Image("icWalkSmall").renderingMode(.template).resizable().foregroundStyle(AB.sky).frame(width: 18, height: 18)
+                    Text(walkText).outfitText(14, .semibold, AB.sky)
+                }
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
-            TextLink(title: "Get help", color: AB.sky) { if let url = ANAHelp.url { openURL(url) } }
-                .accessibilityLabel("Get help, call ANA")
+            TextLink(title: "Get help", color: AB.sky) {
+                if let url = store.boardingContact?.url { openURL(url) } else { showsAssistance = true }
+            }
+            .accessibilityLabel(store.boardingContact.map { "Get help, call \($0.name)" } ?? "Get help")
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -365,42 +423,138 @@ struct AlertsView: View {
 
     private var headline: String {
         switch kind {
-        case .gateChange: reminder ? "Gate changed to \(store.gate)" : "Gate \(store.feed?.previousGate ?? store.outbound.departureGate) → \(store.gate)"
-        case .returnNow: "Time to return to Gate \(store.gate)"
+        case .gateChange: reminder ? "Gate changed to \(presentation.gate)" : "Gate \(presentation.previousGate) → \(presentation.gate)"
+        case .returnNow: "Time to return to Gate \(presentation.gate)"
         case .boardingAtRisk: "Boarding time is tight"
         }
     }
 
-    private var walkText: String {
-        let walk = store.gateWalkMinutes
-        guard kind == .boardingAtRisk, let closes = store.outbound.gateCloses else { return "\(walk) min walk" }
-        return "\(walk) min walk, \(closes - (store.now + walk)) min spare"
+    private var walkText: String? {
+        guard let walk = store.knownGateWalkMinutes(for: store.routeChoice) else { return nil }
+        guard kind == .boardingAtRisk, let closes = presentation.closes else { return "\(walk) min walk" }
+        let spare = closes - (store.now + walk)
+        return spare >= 0 ? "\(walk) min walk, \(spare) min spare" : "\(walk) min walk"
     }
 
     /// "15 Oct, 12:00": the flight date and when the situation began.
-    private func stamp(_ record: AlertRecord?) -> String {
-        "\(TripDate.format(store.outbound.date, "d MMM")), \((record?.issuedAt ?? store.now).description)"
+    private var stamp: String {
+        "\(TripDate.format(presentation.flightDate, "d MMM")), \(presentation.issuedAt.description)"
     }
 }
 
 /// Figma "Boarding and rebooking" sheet (858:10204), titled Boarding assistance.
 struct BoardingAssistanceSheet: View {
     @EnvironmentObject private var store: JourneyStore
+    @EnvironmentObject private var airportProvider: AirportProviderReplay
     @Environment(\.openDestination) private var open
 
     var body: some View {
-        let arrival = store.now + store.gateWalkMinutes
-        let closes = store.outbound.gateCloses?.description ?? "–"
+        let arrival = store.knownGateWalkMinutes(for: store.routeChoice).map { store.now + $0 }
+        let closes = store.outbound.gateCloses
+        let contact = store.boardingContact
+        let gateName = store.gate.isEmpty ? "Gate" : "Gate \(store.gate)"
+        let closure = closes.map { "\(gateName) closes \($0)" } ?? "Gate closing time unavailable"
+        let canBrowse = store.hasConcourseCoverage && airportProvider.supports(store)
         InfoSheet(
             title: "Boarding assistance",
             rows: [
-                SheetRow(icon: "tileClock", label: "Arriving \(arrival)", detail: "Gate \(store.gate) closes \(closes)"),
-                SheetRow(icon: "tileBell", label: "Ask about the next flight", detail: "ANA can rebook \(store.outbound.number)"),
+                SheetRow(icon: "tileClock", label: arrival.map { "Arriving \($0)" } ?? "Arrival estimate unavailable", detail: closure),
+                SheetRow(icon: "tileBell", label: "Ask about the next flight", detail: contact == nil ?
+                         "Check your airline’s app or contact an airport agent." : "\(store.outbound.airline.name) can rebook \(store.outbound.number)"),
+            ] + (store.isAirportTransfer || store.journey.presentation?.baggageTaggedThrough != true ? [] : [
                 SheetRow(icon: "tileBag", label: "Bag tagged to \(store.outbound.to.code)", detail: store.extraBagDeclared ? "1 checked, 1 extra" : "1 checked"),
-            ],
-            link: ("Call ANA, \(ANAHelp.hours)", "tel:\(ANAHelp.phone)"),
-            button: ("View journey details", { open(.journeyDetails) })
+            ]),
+            link: contact.map { ("Call \($0.name), \($0.hours)", "tel:\($0.phone)") },
+            button: (canBrowse ? "View next flights" : "View journey details", {
+                open(canBrowse ? .nextFlights : .journeyDetails)
+            })
         )
+    }
+}
+
+struct NextFlightsView: View {
+    @EnvironmentObject private var store: JourneyStore
+    @EnvironmentObject private var airportProvider: AirportProviderReplay
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @State private var selectedID: String?
+    @State private var reviewed: DriverPlanningSnapshot.Replacement?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 15)) { timeline in
+            let options = airportProvider.onwardOptions(for: store, at: max(timeline.date, Date.now))
+            let selection = options.first { $0.id == selectedID } ?? options.first
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    StackedHeader(title: reviewed == nil ? "Next flights" : "Review flight") {
+                        if reviewed != nil { reviewed = nil } else { dismiss() }
+                    }
+                    if let reviewed, options.contains(reviewed) {
+                        flightCard(reviewed, selected: true)
+                            .accessibilityElement(children: .combine)
+                        Text("Ask ANA whether seats are available and what happens to your checked bag.")
+                            .outfitText(16, .regular, AB.secondary)
+                        callAirline
+                    } else if reviewed != nil || options.isEmpty {
+                        Text("Flight options are unavailable. Ask ANA about your next departure.")
+                            .outfitText(16, .regular, AB.secondary)
+                        callAirline
+                    } else if let selection {
+                        ForEach(options) { option in
+                            Button { selectedID = option.id } label: {
+                                flightCard(option, selected: selection.id == option.id)
+                            }
+                            .buttonStyle(.pressable)
+                            .accessibilityAddTraits(selection.id == option.id ? .isSelected : [])
+                            .accessibilityIdentifier("replacement-flight-\(option.id)")
+                        }
+                        Text("Confirm availability with the airline").outfitText(16, .regular, AB.secondary)
+                        CTAButton(title: "Review selected flight", height: 52) {
+                            if airportProvider.onwardOptions(for: store).contains(selection) { reviewed = selection }
+                        }
+                        .accessibilityIdentifier("reviewReplacementFlight")
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 24)
+            }
+        }
+        .background(AB.screen.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    @ViewBuilder
+    private var callAirline: some View {
+        if let contact = store.boardingContact, let url = contact.url {
+            CTAButton(title: "Call \(contact.name)", height: 52) { openURL(url) }
+                .accessibilityIdentifier("callAirlineForReplacement")
+        }
+    }
+
+    private func flightCard(_ option: DriverPlanningSnapshot.Replacement, selected: Bool) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                .foregroundStyle(selected ? AB.gateYellow : AB.secondary)
+                .padding(.top, 4)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(option.from) → \(option.to)").outfitText(21, .bold, selected ? .white : AB.navy)
+                Text("\(dayLabel(option.dayOffset)) · \(option.departure.description) JST")
+                    .outfitText(16, .regular, selected ? AB.ice : AB.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(selected ? AB.ticket : .white, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func dayLabel(_ offset: Int) -> String {
+        switch offset {
+        case 0: "Today"
+        case 1: "Tomorrow"
+        default: "In \(offset) days"
+        }
     }
 }
 
@@ -447,8 +601,11 @@ struct ScenarioPlanSection: View {
     }
 
     private func routeButton(color: Color) -> some View {
-        Button {
-            if let kind = condition.alertKind { store.acknowledge(kind) }
+        let assignment = store.gateAssignment
+        let alert = condition.alertKind.flatMap { store.alertPresentation(for: $0) }
+        return Button {
+            guard assignment == store.gateAssignment else { return }
+            if let alert, !store.acknowledge(alert) { return }
             store.openRoute(directToGate: true)
         } label: {
             HStack(spacing: 8) {

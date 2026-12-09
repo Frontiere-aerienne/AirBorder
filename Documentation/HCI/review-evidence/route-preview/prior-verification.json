@@ -1,0 +1,20 @@
+{
+  "video": "AirBorder Route Preview - Play Pause Restart Exit.mp4",
+  "duration_seconds": 21.121666666666666,
+  "checks": {
+    "native_unit_tests": 77,
+    "simulator_ui_tests": 2,
+    "failures": 0
+  },
+  "verified": [
+    "play, pause, resume and restart",
+    "exit returns to actual Map position",
+    "preview does not advance actual driver position",
+    "saved stops and checkpoint states unchanged",
+    "real updates continue independently",
+    "gate reassignment closes preview"
+  ],
+  "implementation": "Separate value-only preview cursor; no journey-store or driver write API.",
+  "scope": "Available mapped Haneda gate and caf\u00e9 routes with a confirmed position.",
+  "launch": "Relaunch Start AirBorder Haneda Walk.command to build the updated app, then select Route and Camera."
+}
