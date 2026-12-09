@@ -301,15 +301,7 @@ struct RouteView: View {
             if scenePhase != .active { voice.stop(); routePreview = nil }
         }
         .task(id: routePreview?.isPlaying == true) {
-            guard routePreview?.isPlaying == true else { return }
-            var previous = ProcessInfo.processInfo.systemUptime
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-                guard !Task.isCancelled, routePreview?.isPlaying == true else { return }
-                let now = ProcessInfo.processInfo.systemUptime
-                routePreview?.advance(seconds: now - previous)
-                previous = now
-            }
+            await advancePlayingPreview()
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
             let interruption = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
@@ -331,6 +323,19 @@ struct RouteView: View {
                 .toolbarBackground(.visible, for: .navigationBar)
             }
             .presentationDragIndicator(.visible)
+        }
+    }
+
+    @MainActor
+    private func advancePlayingPreview() async {
+        guard routePreview?.isPlaying == true else { return }
+        var previous = ProcessInfo.processInfo.systemUptime
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            guard !Task.isCancelled, routePreview?.isPlaying == true else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            routePreview?.advance(seconds: now - previous)
+            previous = now
         }
     }
 
