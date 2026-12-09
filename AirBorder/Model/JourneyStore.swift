@@ -313,7 +313,7 @@ final class JourneyStore: ObservableObject {
 
     func alertPresentation(for kind: AlertKind) -> AlertPresentation? {
         alerts[kind].map {
-            AlertPresentation(kind: kind, recordID: $0.id, gate: gate, previousGate: previousGate,
+            AlertPresentation(kind: kind, assignment: gateAssignment, recordID: $0.id, gate: gate, previousGate: previousGate,
                               issuedAt: $0.issuedAt, closes: outbound.gateCloses, flightDate: outbound.date)
         }
     }

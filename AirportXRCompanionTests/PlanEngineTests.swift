@@ -1213,6 +1213,22 @@ final class JourneySituationStoreTests: XCTestCase {
         XCTAssertTrue(store.conditionInputs.atGate)
     }
 
+    func testResetInvalidatesOldGateAndAlertActionsEvenWhenTheCodeIsUnchanged() throws {
+        let store = makeStore()
+        store.receive(FlightFeed(gate: "108A", receivedAt: ClockTime(12, 0)))
+        let alert = try XCTUnwrap(store.alertPresentation(for: .gateChange))
+        let assignment = store.gateAssignment
+        store.resetPreferences()
+        XCTAssertEqual(store.gateAssignment.code, assignment.code)
+        XCTAssertFalse(store.acknowledge(alert))
+        store.confirmStep("security")
+        store.skipStep("passport")
+        store.confirmStep("gate", displayedGate: assignment)
+        XCTAssertFalse(store.conditionInputs.atGate)
+        store.confirmStep("gate", displayedGate: store.gateAssignment)
+        XCTAssertTrue(store.conditionInputs.atGate)
+    }
+
     func testPlanRouteFromOldGateCannotOverrideBoardingAssistance() {
         let store = makeStore()
         store.confirmStep("security")
