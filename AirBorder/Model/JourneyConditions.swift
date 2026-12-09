@@ -1,3 +1,4 @@
+// SUBSTANTIVE: Evaluates boarding constraints and captures immutable alert facts.
 import Foundation
 
 /// What the flight-status feed reports for the departure flight.

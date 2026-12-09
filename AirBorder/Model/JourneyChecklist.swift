@@ -1,3 +1,4 @@
+// SUBSTANTIVE: Preserves explicit checkpoint actions and invalidates old gate confirmations.
 import Foundation
 
 enum StepState: String, Codable {
