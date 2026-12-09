@@ -258,6 +258,34 @@ struct RouteView: View {
     }
 
     var body: some View {
+        routeRespondingToGuidance
+            .task(id: routePreview?.isPlaying == true) {
+                await advancePlayingPreview()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
+                let interruption = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                if interruption == AVAudioSession.InterruptionType.began.rawValue { voice.stop() }
+            }
+            .onDisappear { voice.stop(); routePreview = nil }
+            .sheet(item: $gateMap) { link in
+                NavigationStack {
+                    GateMapBrowser(url: link.url) {
+                        guard gateMap?.id == link.id else { return }
+                        gateMap = nil
+                        store.showToast(ToastMessage(text: "Gate map unavailable. Continue in AirBorder."))
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { gateMap = nil }
+                        }
+                    }
+                    .toolbarBackground(.visible, for: .navigationBar)
+                }
+                .presentationDragIndicator(.visible)
+            }
+    }
+
+    private var scrollableRoute: some View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(spacing: 0) {
@@ -278,69 +306,53 @@ struct RouteView: View {
         .scrollIndicators(.hidden)
         .background(AB.screen.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        // Camera access is asked in the AirBorder pop-up (RootView); open the camera once it's allowed.
-        .onChange(of: store.cameraAllowed) {
-            if !cameraRestricted { mode = .camera }
-        }
-        .onChange(of: cameraRestricted) {
-            if cameraRestricted {
+    }
+
+    private var routeRespondingToJourney: some View {
+        scrollableRoute
+            // Camera access is asked in the AirBorder pop-up (RootView); open the camera once it's allowed.
+            .onChange(of: store.cameraAllowed) {
+                if !cameraRestricted { mode = .camera }
+            }
+            .onChange(of: cameraRestricted) {
+                if cameraRestricted {
+                    routePreview = nil
+                    mode = .map
+                    cameraCovers = false
+                    voice.stop()
+                }
+            }
+            .onChange(of: store.gateMapRequest) { mode = .map }
+            .onChange(of: followsDriver) {
+                if !followsDriver { mode = .map }
+            }
+            .onChange(of: store.guidesDirectlyToGate) { store.routeStep = 1 }
+            .onChange(of: store.hasConcourseCoverage) { mode = .map }
+            .onChange(of: store.gateAssignmentRevision) {
                 routePreview = nil
-                mode = .map
-                cameraCovers = false
-                voice.stop()
+                gateMap = nil
+                voice.invalidateGuidance()
             }
-        }
-        .onChange(of: store.gateMapRequest) { mode = .map }
-        .onChange(of: followsDriver) {
-            if !followsDriver { mode = .map }
-        }
-        .onChange(of: store.guidesDirectlyToGate) { store.routeStep = 1 }
-        .onChange(of: store.hasConcourseCoverage) { mode = .map }
-        .onChange(of: store.gateAssignmentRevision) {
-            routePreview = nil
-            gateMap = nil
-            voice.invalidateGuidance()
-        }
-        .onChange(of: voiceGuidance.instruction) { voice.invalidateGuidance() }
-        .onChange(of: mode) {
-            if mode != .map { voice.stop() }
-            if mode != .camera { routePreview = nil }
-        }
-        .onChange(of: previewContext) { routePreview = nil }
-        .onChange(of: activeOfficialWalk?.positionAvailable) {
-            if activeOfficialWalk?.positionAvailable != true { routePreview = nil }
-        }
-        .onChange(of: store.tab) {
-            if store.tab != .route { voice.stop(); routePreview = nil }
-        }
-        .onChange(of: showsMapInfo) { if showsMapInfo { voice.stop() } }
-        .onChange(of: scenePhase) {
-            if scenePhase != .active { voice.stop(); routePreview = nil }
-        }
-        .task(id: routePreview?.isPlaying == true) {
-            await advancePlayingPreview()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
-            let interruption = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            if interruption == AVAudioSession.InterruptionType.began.rawValue { voice.stop() }
-        }
-        .onDisappear { voice.stop(); routePreview = nil }
-        .sheet(item: $gateMap) { link in
-            NavigationStack {
-                GateMapBrowser(url: link.url) {
-                    guard gateMap?.id == link.id else { return }
-                    gateMap = nil
-                    store.showToast(ToastMessage(text: "Gate map unavailable. Continue in AirBorder."))
-                }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { gateMap = nil }
-                    }
-                }
-                .toolbarBackground(.visible, for: .navigationBar)
+    }
+
+    private var routeRespondingToGuidance: some View {
+        routeRespondingToJourney
+            .onChange(of: voiceGuidance.instruction) { voice.invalidateGuidance() }
+            .onChange(of: mode) {
+                if mode != .map { voice.stop() }
+                if mode != .camera { routePreview = nil }
             }
-            .presentationDragIndicator(.visible)
-        }
+            .onChange(of: previewContext) { routePreview = nil }
+            .onChange(of: activeOfficialWalk?.positionAvailable) {
+                if activeOfficialWalk?.positionAvailable != true { routePreview = nil }
+            }
+            .onChange(of: store.tab) {
+                if store.tab != .route { voice.stop(); routePreview = nil }
+            }
+            .onChange(of: showsMapInfo) { if showsMapInfo { voice.stop() } }
+            .onChange(of: scenePhase) {
+                if scenePhase != .active { voice.stop(); routePreview = nil }
+            }
     }
 
     @MainActor
