@@ -131,7 +131,37 @@ struct PlanningContext {
     }
 }
 
+/// Terminal and walking estimates for the two lounge fixtures in the Haneda directory.
+enum LoungeDirectory {
+    struct Option {
+        let id: PlaceID
+        let walkToGate: Int?
+    }
+
+    static func options(for flight: FlightLeg, gate: String, pace: WalkingPace) -> [Option] {
+        let reference = SampleJourney.outbound
+        guard covers(flight) else { return [] }
+
+        let lounges: [PlaceID] = [.anaLounge, .skyLounge]
+        let hasWalkEstimates = gate == reference.departureGate
+        let options = lounges.map { id in
+            Option(id: id, walkToGate: hasWalkEstimates ? SampleJourney.planning.walkMinutes(id, .gate, pace: pace) : nil)
+        }
+        guard hasWalkEstimates else { return options }
+        return options.sorted { ($0.walkToGate ?? Int.max) < ($1.walkToGate ?? Int.max) }
+    }
+
+    static func covers(_ flight: FlightLeg) -> Bool {
+        let reference = SampleJourney.outbound
+        return flight.from.code == reference.from.code && flight.departureTerminal == reference.departureTerminal
+    }
+}
+
 // MARK: - Plan
+
+enum StopResolution: String, Codable {
+    case completed, skipped
+}
 
 struct PlanStop: Identifiable, Equatable, Codable {
     let id: PlaceID
@@ -145,6 +175,9 @@ struct PlanStop: Identifiable, Equatable, Codable {
     /// Times the traveller chose on the Flight plan card; nil leaves the start to the journey’s timing plan.
     var arrive: ClockTime?
     var leave: ClockTime?
+    /// A traveler action, not a position-driver inference. Optional for older saved plans.
+    var resolution: StopResolution?
+    var isPending: Bool { resolution == nil }
 
     /// Older saves may contain both chosen times. Recovery uses their original visit duration.
     var plannedVisitMinutes: Int {
@@ -162,6 +195,7 @@ struct PlanStop: Identifiable, Equatable, Codable {
 
 struct Plan: Equatable, Codable {
     var stops: [PlanStop] = []
+    var pendingStops: [PlanStop] { stops.filter(\.isPending) }
 
     func contains(_ id: PlaceID) -> Bool { stops.contains { $0.id == id } }
     func index(of id: PlaceID) -> Int? { stops.firstIndex { $0.id == id } }
@@ -182,6 +216,9 @@ struct Schedule: Equatable {
     let walkToGate: Int
     let arriveAtGate: ClockTime
     let gateCloses: ClockTime?
+    /// Spatial guidance remains usable when a pending stop's wait is unknown.
+    /// Consumers must not expose the numeric stop deadlines in that state.
+    var timingAvailable = true
 }
 
 struct QueueUpdate: Equatable, Codable {
@@ -225,7 +262,7 @@ enum PlanEngine {
               }),
               Set(plan.stops.map(\.id)).count == plan.stops.count else { return nil }
         let start = context.planStart
-        guard let first = plan.stops.first else {
+        guard let first = plan.pendingStops.first else {
             guard let walk = directWalk ?? context.walkMinutes(.start, .gate, pace: pace),
                   (0...1440).contains(walk) else { return nil }
             return Schedule(stops: [], leave: target - walk, walkToGate: walk,
@@ -237,7 +274,7 @@ enum PlanEngine {
         var previousPlace = PlaceID.start
         var previousStop: PlanStop?
         var items: [ScheduledStop] = []
-        for stop in plan.stops {
+        for stop in plan.pendingStops {
             guard let walk = context.walkMinutes(previousPlace, stop.id, pace: pace) else { return nil }
             time = max(time + walk, stop.arrive ?? time)
             let item = ScheduledStop(stop: stop, walkFromPrevious: walk, previous: previousStop, start: time)
@@ -255,7 +292,7 @@ enum PlanEngine {
     static func applying(_ update: QueueUpdate, to plan: Plan) -> Plan {
         var plan = plan
         guard (0...1440).contains(update.waitMinutes),
-              let index = plan.index(of: update.stopID) else { return plan }
+              let index = plan.index(of: update.stopID), plan.stops[index].isPending else { return plan }
         plan.stops[index].visitMinutes = plan.stops[index].plannedVisitMinutes
         plan.stops[index].leave = nil
         plan.stops[index].waitMinutes = update.waitMinutes
@@ -271,7 +308,7 @@ enum PlanEngine {
         gateWalkAdjustment: Int = 0, notBefore: ClockTime? = nil
     ) -> PlanSuggestion? {
         guard (0...1440).contains(update.waitMinutes),
-              let index = plan.index(of: update.stopID) else { return nil }
+              let index = plan.index(of: update.stopID), plan.stops[index].isPending else { return nil }
         let extra = update.waitMinutes - plan.stops[index].waitMinutes
         guard extra > 0 else { return nil }
         let updated = applying(update, to: plan)
@@ -280,6 +317,7 @@ enum PlanEngine {
         let overrun = updatedSchedule.arriveAtGate - context.gateArrivalTarget
         guard overrun > 0 else { return nil }
         for candidate in plan.stops.indices.reversed() where candidate > index {
+            guard plan.stops[candidate].isPending else { continue }
             let shortened = updated.stops[candidate].plannedVisitMinutes - overrun
             guard shortened >= minimumVisit else { continue }
             var proposed = updated

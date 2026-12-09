@@ -104,6 +104,7 @@ final class JourneyStore: ObservableObject {
     @Published private(set) var walkingSpeedKmh: Double?
     @Published private(set) var lastHealthSync: Date?
     @Published var routeStep = 1
+    @Published private(set) var gateMapRequest = 0
     @Published private(set) var returningDirectly = false
     /// The camera pop-up on Route is showing; `cameraAllowed` ticks when access is granted.
     @Published var asksForCamera = false
@@ -118,6 +119,19 @@ final class JourneyStore: ObservableObject {
     /// Set when a new alert should open the Alerts screen.
     @Published var alertToPresent: AlertKind?
 
+    /// Seeded queue report for Curacion Cafe in the sample journey: the wait is now about 18 min.
+    @Published private var driverCafeWait: Int?
+    @Published private var driverCafeWaitIsUnavailable = false
+    var activeQueueUpdate: QueueUpdate? {
+        guard let update = journey.queueUpdate else { return nil }
+        if update.stopID == .cafe, let driverCafeWait, hasConcourseCoverage {
+            return QueueUpdate(stopID: .cafe, waitMinutes: driverCafeWait)
+        }
+        return update
+    }
+    var planTimingUnavailable: Bool {
+        driverCafeWaitIsUnavailable && plan.stops.contains { $0.id == .cafe && $0.isPending }
+    }
     private var queueUpdateHandled: Bool { didSet { persist() } }
 
     private let walkingData: WalkingDataSource
@@ -211,15 +225,20 @@ final class JourneyStore: ObservableObject {
     var gateAssignmentRevision: Int { feed?.assignmentRevision ?? 0 }
 
     var conditionInputs: ConditionInputs {
-        let leave = schedule.flatMap { timed in
-            gateArrivalTarget.map { min(timed.leave, $0 - timed.walkToGate) }
+        let directWalk = knownGateWalkMinutes(for: routeChoice)
+        let leave: ClockTime? = schedule.flatMap { timed in
+            guard let target = gateArrivalTarget else { return nil }
+            if timed.stops.isEmpty || planTimingUnavailable {
+                return directWalk.map { target - $0 }
+            }
+            return min(timed.leave, target - timed.walkToGate)
         }
         return ConditionInputs(
             now: now,
             ticketGate: outbound.departureGate,
             feed: feed,
             gateCloses: outbound.gateCloses,
-            walkToGate: knownGateWalkMinutes(for: routeChoice),
+            walkToGate: directWalk,
             leaveBy: leave,
             atGate: checklist.steps.first { $0.id == "gate" }?.state == .confirmed,
             departsFromAnotherAirport: isAirportTransfer
@@ -336,12 +355,22 @@ final class JourneyStore: ObservableObject {
         if guidesDirectlyToGate {
             return PlanEngine.schedule(Plan(), pace: pace, context: context, directWalk: directWalk)
         }
-        return schedule(for: choice)
+        var guidance = schedule(for: choice)
+        guidance?.timingAvailable = !planTimingUnavailable
+        return guidance
     }
 
     func openRoute(directToGate: Bool = false) {
         returningDirectly = directToGate
         routeStep = 1
+        tab = .route
+    }
+
+    var canOpenGateMap: Bool { !isAirportTransfer && !gate.isEmpty }
+
+    func openGateMap() {
+        guard canOpenGateMap else { return }
+        gateMapRequest += 1
         tab = .route
     }
 
@@ -429,11 +458,67 @@ final class JourneyStore: ObservableObject {
     }
 
     func add(_ stop: PlanStop) {
-        guard !plan.contains(stop.id) else { return }
+        if let index = plan.index(of: stop.id) {
+            guard !plan.stops[index].isPending else { return }
+            // Explicitly choosing this venue again starts a new visit; the driver
+            // cannot turn a completed visit back into a pending stop.
+            clearUndo()
+            var revisit = stop
+            revisit.resolution = nil
+            plan.stops[index] = revisit
+            plan.stops = orderedStops(plan.stops)
+            refreshPlanGuidance()
+            return
+        }
         clearUndo()
         plan.stops.append(stop)
         plan.stops = orderedStops(plan.stops)
         refreshPlanGuidance()
+    }
+
+    func receiveDriverCafeWait(_ minutes: Int?) {
+        let unavailable = minutes == nil
+        guard driverCafeWaitIsUnavailable != unavailable || minutes.map({ $0 != driverCafeWait }) == true else { return }
+        if let minutes, minutes != driverCafeWait {
+            driverCafeWait = minutes
+            queueUpdateHandled = plan.stops.first(where: { $0.id == .cafe })?.waitMinutes == minutes
+            clearUndo()
+        }
+        // Keep the underlying route order. Stop and gate timing become unavailable while the wait is unknown.
+        driverCafeWaitIsUnavailable = unavailable
+        refreshSuggestion()
+        refreshAlerts()
+    }
+
+    func clearDriverCafeWait() {
+        guard driverCafeWait != nil || driverCafeWaitIsUnavailable else { return }
+        driverCafeWait = nil
+        driverCafeWaitIsUnavailable = false
+        queueUpdateHandled = plan.stops.first(where: { $0.id == .cafe })?.waitMinutes == activeQueueUpdate?.waitMinutes
+        clearUndo()
+        refreshSuggestion()
+        refreshAlerts()
+    }
+
+    func fittingCafe(waitMinutes: Int) -> (stop: PlanStop, arrival: ClockTime)? {
+        guard !driverCafeWaitIsUnavailable, driverCafeWait == waitMinutes,
+              !plan.contains(.cafe), !hasTimingSituation, !returningDirectly, !isAirportTransfer,
+              checklist.steps.first(where: { $0.id == "gate" })?.state != .confirmed,
+              let closes = outbound.gateCloses else { return nil }
+        var cafe = PlanStop.cafe
+        cafe.waitMinutes = waitMinutes
+        var proposed = plan
+        proposed.stops.append(cafe)
+        proposed.stops = orderedStops(proposed.stops)
+        guard hasConcourseCoverage, let context = journey.planning, let schedule,
+              let scheduled = PlanEngine.schedule(proposed, pace: pace, context: context,
+                                            gateWalkAdjustment: gateWalkAdjustment(for: routeChoice), notBefore: now) else { return nil }
+        // Offer an addition only when it fits without moving an existing visit.
+        let remaining = scheduled.stops.filter { $0.stop.id != .cafe }
+        guard zip(remaining, schedule.stops).allSatisfy({ candidate, current in
+            candidate.stop.id == current.stop.id && candidate.start == current.start && candidate.end == current.end
+        }), scheduled.arriveAtGate <= min(closes, context.gateArrivalTarget) else { return nil }
+        return (cafe, scheduled.arriveAtGate)
     }
 
     func remove(_ id: PlaceID) {
@@ -442,8 +527,18 @@ final class JourneyStore: ObservableObject {
         refreshPlanGuidance()
     }
 
+    /// Keep the selected stop as saved journey history, but stop scheduling it.
+    /// This shares the traveler's action with Flight, Plan, Map, Camera and relaunch recovery.
+    func resolveStop(_ id: PlaceID, as resolution: StopResolution) {
+        guard let index = plan.index(of: id), plan.stops[index].isPending else { return }
+        clearUndo()
+        plan.stops[index].resolution = resolution
+        refreshPlanGuidance()
+    }
+
     /// Resolve the displayed stop times from the same schedule that drives gate guidance.
     func times(_ id: PlaceID) -> (arrive: ClockTime, leave: ClockTime, latest: ClockTime)? {
+        guard !planTimingUnavailable else { return nil }
         guard let timed = schedule, let target = gateArrivalTarget,
               let index = timed.stops.firstIndex(where: { $0.stop.id == id }) else { return nil }
         let stop = timed.stops[index]
@@ -468,7 +563,7 @@ final class JourneyStore: ObservableObject {
 
     func setTimes(_ id: PlaceID, arrive: ClockTime? = nil, leave: ClockTime? = nil) {
         guard let index = plan.index(of: id), let current = times(id) else { return }
-        let update = journey.queueUpdate
+        let update = activeQueueUpdate
         let wait = id == update?.stopID && !queueUpdateHandled
             ? update?.waitMinutes ?? plan.stops[index].waitMinutes : plan.stops[index].waitMinutes
         let newVisit = leave.map { $0 - current.arrive - wait } ?? plan.stops[index].plannedVisitMinutes
@@ -502,6 +597,7 @@ final class JourneyStore: ObservableObject {
 
     /// Compare the proposed stop using the same arrival calculation as the plan.
     func fitWarning(for stop: PlanStop) -> (title: String, message: String)? {
+        guard !planTimingUnavailable, stop.id != .cafe || !driverCafeWaitIsUnavailable else { return nil }
         var proposed = plan
         proposed.stops.append(stop)
         proposed = applyingPendingQueueUpdate(to: proposed)
@@ -518,8 +614,8 @@ final class JourneyStore: ObservableObject {
 
     /// Positive slack is measured against the planning target, after the remaining route.
     var minutesToSpare: Int? {
-        guard let schedule, let target = gateArrivalTarget else { return nil }
-        let arrival = plan.stops.isEmpty ? now + schedule.walkToGate : max(now, schedule.leave) + schedule.walkToGate
+        guard !planTimingUnavailable, let schedule, let target = gateArrivalTarget else { return nil }
+        let arrival = schedule.stops.isEmpty ? now + schedule.walkToGate : max(now, schedule.leave) + schedule.walkToGate
         return target - arrival
     }
 
@@ -571,14 +667,14 @@ final class JourneyStore: ObservableObject {
     func clearUndo() { undoPlan = nil }
 
     private func applyingPendingQueueUpdate(to plan: Plan) -> Plan {
-        guard !queueUpdateHandled, let update = journey.queueUpdate else { return plan }
+        guard !queueUpdateHandled, let update = activeQueueUpdate else { return plan }
         return PlanEngine.applying(update, to: plan)
     }
 
     /// Recomputes from the active plan; a suggestion for an older plan is dropped.
     private func refreshSuggestion() {
-        guard hasPlanningCoverage, let context = journey.planning, let update = journey.queueUpdate,
-              knownGateWalkMinutes(for: routeChoice) != nil, !queueUpdateHandled, plan.contains(update.stopID) else {
+        guard hasPlanningCoverage, let context = journey.planning, let update = activeQueueUpdate,
+              knownGateWalkMinutes(for: routeChoice) != nil, !driverCafeWaitIsUnavailable, !queueUpdateHandled, plan.contains(update.stopID) else {
             suggestion = nil
             return
         }

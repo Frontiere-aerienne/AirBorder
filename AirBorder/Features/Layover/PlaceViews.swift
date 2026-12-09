@@ -608,7 +608,7 @@ struct ShuttleFullView: View {
             InfoCard(padding: 16, radius: 16) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Review your stops").outfitText(18, .bold)
-                    Text(store.plan.stops.isEmpty ? "Check your gate-arrival time with the longer transfer." : "\(store.plan.stops.map(\.name).joined(separator: " and ")) \(store.plan.stops.count == 1 ? "is" : "are") in your plan. Review the updated transfer timing.")
+                    Text(store.plan.pendingStops.isEmpty ? "Check your gate-arrival time with the longer transfer." : "\(store.plan.pendingStops.map(\.name).joined(separator: " and ")) \(store.plan.pendingStops.count == 1 ? "is" : "are") in your plan. Review the updated transfer timing.")
                         .outfitText(15, .regular, AB.secondary)
                 }
             }
