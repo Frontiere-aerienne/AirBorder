@@ -155,7 +155,7 @@ function connectionRisk(c=context()){
 }
 function riskNotice(r){return `<section class="travel-update ${r.level==='critical'?'risk-critical':'risk-caution'}" role="alert" aria-label="Boarding timing warning"><div class="update-icon">${icon('clock')}</div><div><div class="update-label">${r.level==='critical'?'BOARDING AT RISK':'CHECK YOUR TIMING'}</div><h2>${r.title}</h2><p>${r.detail}</p><button class="secondary" data-action="${r.action}">${r.label} ${icon('arrow')}</button>${r.level==='critical'?'<button class="text-button" data-action="direct-route">View direct gate route '+icon('arrow')+'</button>':''}</div></section>`;}
 function globalUpdate(){const c=context(),risk=connectionRisk(c);let message='';
- if(!c.transfer&&!c.routeKnown)message=gateConfirmation();
+ if(!c.transfer&&!c.routeKnown)message=state.view==='map'?'':gateConfirmation();
  else if(c.offline)message=offlineNotice();
  else if(c.changed)message=changeNotice()+(risk&&state.view!=='journey'?riskNotice(risk):'');
  else if(risk&&state.view!=='journey')message=riskNotice(risk);

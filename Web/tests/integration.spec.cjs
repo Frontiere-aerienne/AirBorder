@@ -142,7 +142,7 @@ test('non-Tokyo host timing uses matching recent route input and expires without
  await expect(next).toContainText('11:55');
  await expect(next.getByRole('button',{name:/route/i})).toHaveCount(0);
  await page.getByRole('navigation',{name:'Main'}).getByRole('button',{name:'Route'}).click();
- await expect(page.getByRole('main')).toContainText('Indoor route unavailable');
+ await expect(page.getByRole('main').getByText('Indoor route unavailable',{exact:true})).toHaveCount(1);
  await expect(page.getByRole('img',{name:/route overview/i})).toHaveCount(0);
  await page.getByRole('navigation',{name:'Main'}).getByRole('button',{name:'Flight'}).click();
  await page.clock.fastForward('06:00');
