@@ -1,3 +1,4 @@
+// SUBSTANTIVE: Presents checkpoint actions and assignment-bound gate arrival confirmation.
 import SwiftUI
 
 /// Figma "Journey steps (Haneda connection)" (1041:16964): the step list behind the progress strip.
